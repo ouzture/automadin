@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "automadin"
-version = "0.3.1"
+version = "0.3.2"
 description = "Desktop automation tool with visual flow editor"
 readme = "README.md"
 license = "GPL-3.0-only"

@@ -8,7 +8,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import Qt, QThread, Signal
+from PySide6.QtCore import Qt, QThread, Signal, Slot
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -547,7 +547,10 @@ class ExportPortableBackupDialog(QDialog):
         thread.succeeded.connect(self._on_export_succeeded)
         thread.failed.connect(self._on_export_failed)
         thread.cancelled.connect(self._on_export_cancelled)
-        thread.finished.connect(lambda: self._on_thread_finished(thread))
+        # Connect directly to a QObject slot. A Python lambda has no QObject
+        # affinity, so Qt may invoke it on the worker thread; the completion
+        # handler updates widgets and can show a message box.
+        thread.finished.connect(self._on_thread_finished)
         self._set_exporting(True)
         self._status_label.setText("Preparing portable backup…")
         try:
@@ -680,7 +683,14 @@ class ExportPortableBackupDialog(QDialog):
         self._progress.setVisible(False)
         self._status_label.setText(message)
 
-    def _on_thread_finished(self, thread: _ExportPortableBackupThread) -> None:
+    @Slot()
+    def _on_thread_finished(self, thread: _ExportPortableBackupThread | None = None) -> None:
+        if thread is None:
+            sender = self.sender()
+            if not isinstance(sender, _ExportPortableBackupThread):
+                logger.error("Portable export finished without its worker sender")
+                return
+            thread = sender
         if self._thread is not thread:
             return
         # Never delete or drop the only reference to a worker Qt still reports
@@ -1139,7 +1149,9 @@ class ImportPortableBackupDialog(QDialog):
         thread.succeeded.connect(self._on_worker_succeeded)  # type: ignore[attr-defined]
         thread.failed.connect(self._on_worker_failed)  # type: ignore[attr-defined]
         thread.cancelled.connect(self._on_worker_cancelled)  # type: ignore[attr-defined]
-        thread.finished.connect(lambda: self._on_thread_finished(thread))
+        # The receiver must retain this dialog's GUI-thread affinity. Do not
+        # use a lambda here: it can execute the completion UI work on QThread.
+        thread.finished.connect(self._on_thread_finished)
         self._set_busy(True)
         try:
             thread.start()
@@ -1215,7 +1227,14 @@ class ImportPortableBackupDialog(QDialog):
         )
         self._status_label.setText("Cleaning up the cancelled operation…")
 
-    def _on_thread_finished(self, thread: QThread) -> None:
+    @Slot()
+    def _on_thread_finished(self, thread: QThread | None = None) -> None:
+        if thread is None:
+            sender = self.sender()
+            if not isinstance(sender, QThread):
+                logger.error("Portable import finished without its worker sender")
+                return
+            thread = sender
         if self._thread is not thread:
             return
         if thread.isRunning():
