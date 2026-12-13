@@ -2,7 +2,7 @@
 
 # Command reference
 
-Automadin currently provides **70 commands**. This page is generated
+Automadin currently provides **72 commands**. This page is generated
 from the same metadata used by the flow editor, so labels, descriptions, options,
 and defaults remain aligned with the application.
 
@@ -196,6 +196,43 @@ Detect and click a target that moves or changes appearance
 | Pause Before (ms) | `int` | No | — | — |
 | Minimum Wait (ms) | `int` | No | — | — |
 
+### Find and Click Visual Target
+
+Find a taught target profile and click it only when it is unambiguous
+
+| Parameter | Type | Required | Default | Choices / notes |
+| --- | --- | --- | --- | --- |
+| Visual target | `visual_target_profile` | Yes | — | — |
+| Timeout (ms) | `int` | Yes | `5000` | supports a value reference; value types: duration_ms |
+| Check every (ms) | `int` | Yes | `100` | supports a value reference; value types: duration_ms |
+| Click type | `enum` | Yes | `single` | `single`, `double` |
+| Hold (ms) | `int` | Yes | `0` | supports a value reference; value types: duration_ms |
+| Confirmation | `enum` | Yes | `profile` | `profile`, `immediate`, `confirm` |
+| Click position | `enum` | Yes | `profile` | `profile`, `current_position`, `lead` |
+| Preview only | `bool` | Yes | `false` | supports a value reference; value types: boolean |
+
+### Click Along a Route
+
+Click the first destination whose route from the start passes through a target
+
+| Parameter | Type | Required | Default | Choices / notes |
+| --- | --- | --- | --- | --- |
+| Start from | `enum` | Yes | `position` | `Fixed position`, `Image group` |
+| Start X (% of width) | `int` | Yes | `50` | — |
+| Start Y (% of height) | `int` | Yes | `50` | — |
+| Start images | `image_list` | No | — | — |
+| Pass through | `enum` | Yes | `images` | `Image group`, `Visual target` |
+| Pass-through images | `image_list` | No | — | — |
+| Pass-through visual target | `visual_target_profile` | No | — | — |
+| Click destination images | `image_list` | Yes | — | — |
+| Color match | `bool` | Yes | `false` | — |
+| Color tolerance | `double` | Yes | `0.3` | — |
+| Route tolerance (% of width) | `int` | Yes | `3` | — |
+| Image confidence | `double` | Yes | `0.9` | — |
+| Estimated time to intercept (ms) | `int` | Yes | `100` | — |
+| Timeout (ms) | `int` | Yes | `5000` | — |
+| Preview only | `bool` | Yes | `true` | — |
+
 ## Detection
 
 ### Read Screen Text
@@ -240,7 +277,15 @@ Capture device screenshot
 | Pause Before (ms) | `int` | No | — | supports a value reference; value types: duration_ms |
 | Min Wait (ms) | `int` | No | — | supports a value reference; value types: duration_ms |
 | Save to Disk | `bool` | No | — | supports a value reference; value types: boolean |
-| Save Directory | `string` | No | — | — |
+| Save Folder | `string` | No | — | — |
+| Capture area | `enum` | Yes | `full` | `Full screen`, `Region` |
+| Left (%) | `double` | No | — | range: 0 to 100 |
+| Top (%) | `double` | No | — | range: 0 to 100 |
+| Right (%) | `double` | No | — | range: 0 to 100 |
+| Bottom (%) | `double` | No | — | range: 0 to 100 |
+| Filename | `enum` | Yes | `device_timestamp` | `Device name and timestamp`, `Sequence (001, 002, …)`, `Date and time` |
+| Filename prefix (optional) | `string` | No | — | — |
+| Save path to variable | `string` | No | — | value types: text |
 
 ### Find Image
 
@@ -779,8 +824,8 @@ Click in window using pixels or percent
 | Parameter | Type | Required | Default | Choices / notes |
 | --- | --- | --- | --- | --- |
 | Coordinate Unit | `enum` | Yes | `pixels` | `pixels`, `percent` |
-| X | `int` | Yes | — | supports a value reference; value types: integer |
-| Y | `int` | Yes | — | supports a value reference; value types: integer |
+| X | `double` | Yes | — | supports a value reference; value types: number |
+| Y | `double` | Yes | — | supports a value reference; value types: number |
 | Button | `enum` | Yes | `left` | `left`, `right`, `middle` |
 | Click Type | `enum` | Yes | `single` | `single`, `double` |
 | Input Mode | `enum` | Yes | `message` | `message`, `cursor`, `input` |

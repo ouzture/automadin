@@ -24,6 +24,7 @@ from automadin.models.resource_path import (
 )
 from automadin.models.run_config import SavedRunConfig
 from automadin.models.visual_rule import VisualRule
+from automadin.models.visual_target_profile import VisualTargetExample, VisualTargetProfile
 from automadin.services.browser_profile_paths import (
     resolve_managed_profile_path,
 )
@@ -39,7 +40,7 @@ if TYPE_CHECKING:
     )
 
 
-CURRENT_SCHEMA_VERSION = 8
+CURRENT_SCHEMA_VERSION = 9
 MIN_SUPPORTED_SCHEMA_VERSION = 0
 _BASE_SCHEMA_TABLES = frozenset(
     {
@@ -53,8 +54,9 @@ _BASE_SCHEMA_TABLES = frozenset(
     }
 )
 _SCHEMA_V4_TABLES = _BASE_SCHEMA_TABLES | frozenset({"schedules", "run_history"})
-CURRENT_SCHEMA_TABLES = _SCHEMA_V4_TABLES | frozenset(
-    {"managed_emulator_profiles"}
+_SCHEMA_V8_TABLES = _SCHEMA_V4_TABLES | frozenset({"managed_emulator_profiles"})
+CURRENT_SCHEMA_TABLES = _SCHEMA_V8_TABLES | frozenset(
+    {"visual_target_profiles", "visual_target_examples"}
 )
 LEGACY_SCHEMA_TABLES = frozenset({"flows", "images", "profiles", "run_configs"})
 _SCHEMA_V1_COLUMNS = {
@@ -135,7 +137,7 @@ _SCHEMA_V6_COLUMNS = {
         }
     ),
 }
-CURRENT_SCHEMA_COLUMNS = {
+_SCHEMA_V8_COLUMNS = {
     **_SCHEMA_V6_COLUMNS,
     "images": _SCHEMA_V6_COLUMNS["images"]
     | frozenset(
@@ -146,15 +148,32 @@ CURRENT_SCHEMA_COLUMNS = {
         }
     ),
 }
+CURRENT_SCHEMA_COLUMNS = {
+    **_SCHEMA_V8_COLUMNS,
+    "visual_target_profiles": frozenset({"profile_id", "name", "data", "created_at", "updated_at"}),
+    "visual_target_examples": frozenset(
+        {
+            "example_id",
+            "profile_id",
+            "kind",
+            "position",
+            "data",
+            "png_bytes",
+            "mask_png_bytes",
+            "created_at",
+        }
+    ),
+}
 _SCHEMA_TABLES_BY_VERSION = {
     1: _BASE_SCHEMA_TABLES,
     2: _BASE_SCHEMA_TABLES,
     3: _BASE_SCHEMA_TABLES,
     4: _SCHEMA_V4_TABLES,
     5: _SCHEMA_V4_TABLES,
-    6: CURRENT_SCHEMA_TABLES,
-    7: CURRENT_SCHEMA_TABLES,
-    8: CURRENT_SCHEMA_TABLES,
+    6: _SCHEMA_V8_TABLES,
+    7: _SCHEMA_V8_TABLES,
+    8: _SCHEMA_V8_TABLES,
+    9: CURRENT_SCHEMA_TABLES,
 }
 _SCHEMA_COLUMNS_BY_VERSION = {
     1: _SCHEMA_V1_COLUMNS,
@@ -167,8 +186,9 @@ _SCHEMA_COLUMNS_BY_VERSION = {
     4: _SCHEMA_V4_COLUMNS,
     5: _SCHEMA_V5_COLUMNS,
     6: _SCHEMA_V6_COLUMNS,
-    7: CURRENT_SCHEMA_COLUMNS,
-    8: CURRENT_SCHEMA_COLUMNS,
+    7: _SCHEMA_V8_COLUMNS,
+    8: _SCHEMA_V8_COLUMNS,
+    9: CURRENT_SCHEMA_COLUMNS,
 }
 _PROFILE_ID_UNIQUE_INDEX = "idx_profiles_profile_id"
 _FLOW_ID_UNIQUE_INDEX = "idx_flows_flow_id"
@@ -902,6 +922,40 @@ class DatabaseService:
                 (report, now),
             )
 
+    def _migrate_v8_to_v9(self) -> None:
+        """Add profile-owned visual target examples without global image leakage."""
+        self._conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS visual_target_profiles (
+                profile_id TEXT PRIMARY KEY,
+                name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+                data TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+        self._conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS visual_target_examples (
+                example_id TEXT PRIMARY KEY,
+                profile_id TEXT NOT NULL,
+                kind TEXT NOT NULL CHECK(kind IN ('positive', 'negative')),
+                position INTEGER NOT NULL CHECK(position >= 0),
+                data TEXT NOT NULL,
+                png_bytes BLOB NOT NULL,
+                mask_png_bytes BLOB NOT NULL,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY(profile_id) REFERENCES visual_target_profiles(profile_id)
+                    ON DELETE CASCADE
+            )
+            """
+        )
+        self._conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_visual_target_examples_profile "
+            "ON visual_target_examples (profile_id, kind, position)"
+        )
+
     def _migrate_saved_profile_references(
         self,
         identities: list[tuple[str, str]],
@@ -1502,6 +1556,7 @@ class DatabaseService:
         """Return every folder-aware resource path used by the workspace."""
         paths = list(self.list_flows())
         paths.extend(self.list_visual_rules())
+        paths.extend(self.list_visual_target_profiles())
         paths.extend(str(item["name"]) for item in self.list_images())
         for name in self.list_run_configs():
             try:
@@ -1547,6 +1602,7 @@ class DatabaseService:
 
         resource_paths = list(self.list_flows())
         resource_paths.extend(self.list_visual_rules())
+        resource_paths.extend(self.list_visual_target_profiles())
         resource_paths.extend(str(item["name"]) for item in self.list_images())
         return WorkspaceFolderIndex(
             explicit_groups=explicit_groups,
@@ -1640,11 +1696,12 @@ class DatabaseService:
         ):
             raise ValueError("A folder cannot be moved inside itself.")
         if source_group.casefold() == destination_group.casefold() and source_group == destination_group:
-            return {"flow": [], "image": [], "visual_rule": [], "run_config": []}
+            return {"flow": [], "image": [], "visual_rule": [], "visual_target_profile": [], "run_config": []}
 
         flow_names = self.list_flows()
         image_names = [str(item["name"]) for item in self.list_images()]
         rule_names = self.list_visual_rules()
+        target_profile_names = self.list_visual_target_profiles()
         flow_changes = {
             name: self._move_path_between_folders(name, source_group, destination_group)
             for name in flow_names
@@ -1660,9 +1717,15 @@ class DatabaseService:
             for name in rule_names
             if self._path_in_folder(name, source_group)
         }
+        target_profile_changes = {
+            name: self._move_path_between_folders(name, source_group, destination_group)
+            for name in target_profile_names
+            if self._path_in_folder(name, source_group)
+        }
         self._validate_folder_move_names(flow_names, flow_changes, resource_label="flow")
         self._validate_folder_move_names(image_names, image_changes, resource_label="image")
         self._validate_folder_move_names(rule_names, rule_changes, resource_label="visual rule")
+        self._validate_folder_move_names(target_profile_names, target_profile_changes, resource_label="visual target profile")
 
         run_changes: dict[str, str] = {}
         for name in self.list_run_configs():
@@ -1730,10 +1793,10 @@ class DatabaseService:
             for old_name, new_name in image_changes.items():
                 conn.execute("UPDATE images SET name = ? WHERE name = ?", (new_name, old_name))
                 self._update_flow_references(
-                    conn, old_name, new_name, ("image_name",), ("images",)
+                    conn, old_name, new_name, ("image_name",), ("images", "route_start_images", "route_pass_images", "search_anchor_images")
                 )
                 self._update_flow_version_references(
-                    conn, old_name, new_name, ("image_name",), ("images",)
+                    conn, old_name, new_name, ("image_name",), ("images", "route_start_images", "route_pass_images", "search_anchor_images")
                 )
 
             for old_name, new_name in rule_changes.items():
@@ -1755,6 +1818,14 @@ class DatabaseService:
                     conn, old_name, new_name, ("target_rule", "bonus_rule")
                 )
 
+            for old_name, new_name in target_profile_changes.items():
+                row = conn.execute("SELECT data FROM visual_target_profiles WHERE name = ?", (old_name,)).fetchone()
+                if row is None:
+                    raise ValueError(f"Visual target profile '{old_name}' no longer exists.")
+                data = json.loads(row["data"])
+                data["name"] = new_name
+                conn.execute("UPDATE visual_target_profiles SET name = ?, data = ?, updated_at = ? WHERE name = ?", (new_name, json.dumps(data), now, old_name))
+
             for config_name, new_group in run_changes.items():
                 row = conn.execute(
                     "SELECT data FROM run_configs WHERE name = ?", (config_name,)
@@ -1772,12 +1843,189 @@ class DatabaseService:
             "flow": list(flow_changes.items()),
             "image": list(image_changes.items()),
             "visual_rule": list(rule_changes.items()),
+            "visual_target_profile": list(target_profile_changes.items()),
             "run_config": [
                 (name, name) for name in run_changes
             ],
         }
 
     # -- Visual Rule CRUD --------------------------------------------------
+
+    # -- Visual Target Profile CRUD ----------------------------------------
+
+    @staticmethod
+    def _visual_target_example_from_row(row: sqlite3.Row) -> VisualTargetExample:
+        try:
+            data = json.loads(row["data"])
+            target_box = tuple(float(value) for value in data["target_box"])
+            offset = data.get("observed_at_offset_ms")
+            return VisualTargetExample(
+                example_id=str(row["example_id"]),
+                png_bytes=bytes(row["png_bytes"]),
+                mask_png_bytes=bytes(row["mask_png_bytes"]),
+                source_width=int(data["source_width"]),
+                source_height=int(data["source_height"]),
+                target_box=target_box,  # type: ignore[arg-type]
+                observed_at_offset_ms=None if offset is None else int(offset),
+                pinned=bool(data.get("pinned", False)),
+                provenance=str(data.get("provenance", "manual")),
+            )
+        except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+            raise ValueError("Stored visual target example is invalid.") from exc
+
+    @staticmethod
+    def _visual_target_example_data(example: VisualTargetExample) -> str:
+        return json.dumps(
+            {
+                "source_width": example.source_width,
+                "source_height": example.source_height,
+                "target_box": list(example.target_box),
+                "observed_at_offset_ms": example.observed_at_offset_ms,
+                "pinned": example.pinned,
+                "provenance": example.provenance,
+            },
+            separators=(",", ":"),
+            sort_keys=True,
+        )
+
+    def save_visual_target_profile(self, profile: VisualTargetProfile) -> None:
+        """Atomically replace one profile and all examples it owns."""
+        existing = self._conn.execute(
+            "SELECT name FROM visual_target_profiles WHERE profile_id = ?",
+            (profile.profile_id,),
+        ).fetchone()
+        self._assert_no_name_collision(
+            "visual_target_profiles",
+            profile.name,
+            resource_label="visual target profile",
+            ignore_exact=str(existing["name"]) if existing is not None else None,
+        )
+        now = _now_iso()
+        payload = json.dumps(profile.to_data_dict(), separators=(",", ":"), sort_keys=True)
+        with self._conn:
+            self._conn.execute(
+                """
+                INSERT INTO visual_target_profiles (profile_id, name, data, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(profile_id) DO UPDATE SET
+                    name = excluded.name, data = excluded.data, updated_at = excluded.updated_at
+                """,
+                (profile.profile_id, profile.name, payload, now, now),
+            )
+            self._conn.execute(
+                "DELETE FROM visual_target_examples WHERE profile_id = ?", (profile.profile_id,)
+            )
+            for kind, examples in (
+                ("positive", profile.positive_examples),
+                ("negative", profile.negative_examples),
+            ):
+                for position, example in enumerate(examples):
+                    self._conn.execute(
+                        """
+                        INSERT INTO visual_target_examples
+                        (example_id, profile_id, kind, position, data, png_bytes, mask_png_bytes, created_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            example.example_id,
+                            profile.profile_id,
+                            kind,
+                            position,
+                            self._visual_target_example_data(example),
+                            example.png_bytes,
+                            example.mask_png_bytes,
+                            now,
+                        ),
+                    )
+
+    def load_visual_target_profile(self, name: str) -> VisualTargetProfile | None:
+        row = self._conn.execute(
+            "SELECT profile_id, name, data FROM visual_target_profiles WHERE name = ?", (name,)
+        ).fetchone()
+        return self._visual_target_profile_from_row(row, identity=name)
+
+    def load_visual_target_profile_by_id(
+        self,
+        profile_id: str,
+    ) -> VisualTargetProfile | None:
+        """Load one profile by its durable command-reference identity."""
+        row = self._conn.execute(
+            "SELECT profile_id, name, data FROM visual_target_profiles WHERE profile_id = ?",
+            (profile_id,),
+        ).fetchone()
+        return self._visual_target_profile_from_row(row, identity=profile_id)
+
+    def _visual_target_profile_from_row(
+        self,
+        row: sqlite3.Row | None,
+        *,
+        identity: str,
+    ) -> VisualTargetProfile | None:
+        if row is None:
+            return None
+        try:
+            data = json.loads(row["data"])
+            if not isinstance(data, dict):
+                raise ValueError("profile data must be an object")
+            data["profile_id"] = str(row["profile_id"])
+            data["name"] = str(row["name"])
+            examples = self._conn.execute(
+                "SELECT * FROM visual_target_examples WHERE profile_id = ? "
+                "ORDER BY kind, position", (row["profile_id"],)
+            ).fetchall()
+            positive = [self._visual_target_example_from_row(item) for item in examples if item["kind"] == "positive"]
+            negative = [self._visual_target_example_from_row(item) for item in examples if item["kind"] == "negative"]
+            return VisualTargetProfile.from_data_dict(data, positive_examples=positive, negative_examples=negative)
+        except (TypeError, ValueError, json.JSONDecodeError) as exc:
+            raise ValueError(f"Visual target profile '{identity}' is invalid.") from exc
+
+    def list_visual_target_profiles(self) -> list[str]:
+        rows = self._conn.execute(
+            "SELECT name FROM visual_target_profiles ORDER BY name"
+        ).fetchall()
+        return [str(row["name"]) for row in rows]
+
+    def list_visual_target_profile_options(self) -> list[tuple[str, str]]:
+        """Return durable IDs paired with human-readable folder-aware names."""
+        rows = self._conn.execute(
+            "SELECT profile_id, name FROM visual_target_profiles ORDER BY name"
+        ).fetchall()
+        return [(str(row["profile_id"]), str(row["name"])) for row in rows]
+
+    def delete_visual_target_profile(self, name: str) -> bool:
+        with self._conn:
+            cursor = self._conn.execute(
+                "DELETE FROM visual_target_profiles WHERE name = ?", (name,)
+            )
+        return cursor.rowcount > 0
+
+    def rename_visual_target_profile(self, old_name: str, new_name: str) -> bool:
+        new_name = normalize_resource_path(new_name)
+        if error := resource_path_error(new_name):
+            raise ValueError(error)
+        row = self._conn.execute(
+            "SELECT profile_id, name, data FROM visual_target_profiles WHERE name = ?", (old_name,)
+        ).fetchone()
+        if row is None:
+            return False
+        self._assert_no_name_collision(
+            "visual_target_profiles", new_name,
+            resource_label="visual target profile", ignore_exact=str(row["name"]),
+        )
+        try:
+            data = json.loads(row["data"])
+            if not isinstance(data, dict):
+                raise ValueError("profile data must be an object")
+        except (TypeError, ValueError, json.JSONDecodeError) as exc:
+            raise ValueError(f"Visual target profile '{old_name}' is invalid.") from exc
+        data["name"] = new_name
+        now = _now_iso()
+        with self._conn:
+            self._conn.execute(
+                "UPDATE visual_target_profiles SET name = ?, data = ?, updated_at = ? WHERE profile_id = ?",
+                (new_name, json.dumps(data, separators=(",", ":"), sort_keys=True), now, row["profile_id"]),
+            )
+        return True
 
     def save_visual_rule(self, rule: VisualRule) -> None:
         self._assert_no_name_collision(
@@ -2040,6 +2288,15 @@ class DatabaseService:
                 self._flow_data_commands_reference(data, key, name)
                 for key in ("target_rule", "bonus_rule")
             ):
+                references.append(str(row["name"]))
+        return sorted(references, key=str.casefold)
+
+    def visual_target_profile_references(self, profile_id: str) -> list[str]:
+        """Return flows whose commands use a reusable visual-target profile."""
+        references: list[str] = []
+        for row in self._conn.execute("SELECT name, data FROM flows").fetchall():
+            data = json.loads(row["data"])
+            if self._flow_data_commands_reference(data, "target_profile", profile_id):
                 references.append(str(row["name"]))
         return sorted(references, key=str.casefold)
 
@@ -2550,13 +2807,13 @@ class DatabaseService:
                         and self._image_identity(scalar) == target
                     ):
                         return True
-                    images = params.get("images")
-                    if isinstance(images, list) and any(
-                        isinstance(value, str)
-                        and self._image_identity(value) == target
-                        for value in images
-                    ):
-                        return True
+                    for key in ("images", "route_start_images", "route_pass_images", "search_anchor_images"):
+                        images = params.get(key)
+                        if isinstance(images, list) and any(
+                            isinstance(value, str) and self._image_identity(value) == target
+                            for value in images
+                        ):
+                            return True
                 for child_key in ("children", "else_children"):
                     children = command.get(child_key, [])
                     if isinstance(children, list) and commands_reference_image(
@@ -2618,10 +2875,10 @@ class DatabaseService:
             )
             if cursor.rowcount:
                 self._update_flow_references(
-                    conn, old_name, new_name, ("image_name",), ("images",)
+                    conn, old_name, new_name, ("image_name",), ("images", "route_start_images", "route_pass_images", "search_anchor_images")
                 )
                 self._update_flow_version_references(
-                    conn, old_name, new_name, ("image_name",), ("images",)
+                    conn, old_name, new_name, ("image_name",), ("images", "route_start_images", "route_pass_images", "search_anchor_images")
                 )
         return cursor.rowcount > 0
 

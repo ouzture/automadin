@@ -62,6 +62,7 @@ class InteractiveScreenshotWidget(QLabel):
         self._original_size: QSize | None = None  # actual image dimensions
         self._display_pixmap: QPixmap | None = None
         self._display_offset = QPoint(0, 0)  # where scaled image starts within widget
+        self._updating_display = False
 
         # Zoom / pan state
         self._zoom: float = 1.0  # 1.0 = fit-to-view
@@ -88,6 +89,21 @@ class InteractiveScreenshotWidget(QLabel):
         self._zoom = 1.0
         self._pan_offset = QPoint(0, 0)
         self._update_display()
+
+    def sizeHint(self) -> QSize:
+        """Keep layout geometry independent from the rendered screenshot.
+
+        ``QLabel`` normally derives its size hint from its pixmap.  This widget
+        renders a widget-sized pixmap, so allowing that pixmap to become the
+        next size hint creates a geometry/pixmap feedback loop inside scroll
+        areas.  Qt can recurse until the native stack overflows when a hidden
+        preview is populated and shown in a modal dialog.
+        """
+        return QSize(480, 270)
+
+    def minimumSizeHint(self) -> QSize:
+        """Do not let QLabel's current pixmap impose a layout minimum."""
+        return QSize(0, 0)
 
     @property
     def has_overlays(self) -> bool:
@@ -168,36 +184,40 @@ class InteractiveScreenshotWidget(QLabel):
 
     def _update_display(self) -> None:
         """Scale and position the original pixmap according to current zoom/pan."""
-        if self._original_pixmap is None:
+        if self._original_pixmap is None or self._updating_display:
             return
-        ww = self.width()
-        wh = self.height()
-        ow = self._original_pixmap.width()
-        oh = self._original_pixmap.height()
-        fit_scale = min(ww / ow, wh / oh)
-        dw = max(1, int(ow * fit_scale * self._zoom))
-        dh = max(1, int(oh * fit_scale * self._zoom))
+        self._updating_display = True
+        try:
+            ww = self.width()
+            wh = self.height()
+            ow = self._original_pixmap.width()
+            oh = self._original_pixmap.height()
+            fit_scale = min(ww / ow, wh / oh)
+            dw = max(1, int(ow * fit_scale * self._zoom))
+            dh = max(1, int(oh * fit_scale * self._zoom))
 
-        scaled = self._original_pixmap.scaled(
-            QSize(dw, dh),
-            Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.SmoothTransformation,
-        )
-        self._display_pixmap = scaled
-        # Use actual dimensions (KeepAspectRatio may return 1px smaller than requested)
-        adw = scaled.width()
-        adh = scaled.height()
-
-        if self._zoom <= 1.0:
-            self._display_offset = QPoint((ww - adw) // 2, (wh - adh) // 2)
-        else:
-            self._display_offset = self._clamp_offset(self._pan_offset, adw, adh)
-
-        if self._crop_rect_original is not None:
-            self._crop_rect_display = self._image_to_widget_rect(
-                self._crop_rect_original
+            scaled = self._original_pixmap.scaled(
+                QSize(dw, dh),
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
             )
-        self._repaint()
+            self._display_pixmap = scaled
+            # Use actual dimensions (KeepAspectRatio may return 1px smaller than requested)
+            adw = scaled.width()
+            adh = scaled.height()
+
+            if self._zoom <= 1.0:
+                self._display_offset = QPoint((ww - adw) // 2, (wh - adh) // 2)
+            else:
+                self._display_offset = self._clamp_offset(self._pan_offset, adw, adh)
+
+            if self._crop_rect_original is not None:
+                self._crop_rect_display = self._image_to_widget_rect(
+                    self._crop_rect_original
+                )
+            self._repaint()
+        finally:
+            self._updating_display = False
 
     def _clamp_offset(self, offset: QPoint, dw: int, dh: int) -> QPoint:
         """Clamp pan offset so image stays within widget bounds."""

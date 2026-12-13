@@ -340,7 +340,13 @@ def _expected_type(param_type: str, value: Any) -> bool:
         return isinstance(value, Mapping)
     if param_type == "variable_target":
         return isinstance(value, str)
-    if param_type in {"string", "multiline", "flow_reference", "visual_rule"}:
+    if param_type in {
+        "string",
+        "multiline",
+        "flow_reference",
+        "visual_rule",
+        "visual_target_profile",
+    }:
         return isinstance(value, str)
     if param_type in {"int"}:
         return isinstance(value, int) and not isinstance(value, bool)
@@ -389,8 +395,10 @@ class _Validator:
         self._hook_maps: list[dict[str, AutomationHook]] = []
         self._images: set[str] | None = None
         self._visual_rules: set[str] | None = None
+        self._visual_target_profiles: set[str] | None = None
         self._image_lookup_error: str | None = None
         self._visual_rule_lookup_error: str | None = None
+        self._visual_target_profile_lookup_error: str | None = None
         self._flow_lookup_error: str | None = None
         self.requires_interactive_desktop = False
 
@@ -1578,6 +1586,8 @@ class _Validator:
                 self._validate_images(value, param_location, active=active)
             elif param_type == "visual_rule":
                 self._validate_visual_rule(value, param_location, active=active)
+            elif param_type == "visual_target_profile":
+                self._validate_visual_target_profile(value, param_location, active=active)
 
         self._validate_cross_fields(command_id, params, location, active=active)
         for name in sorted(set(params).difference(known_names)):
@@ -1907,6 +1917,35 @@ class _Validator:
                 active=active,
             )
 
+    def _validate_visual_target_profile(
+        self, value: str, location: PreflightLocation, *, active: bool
+    ) -> None:
+        if not value or _has_malformed_template(value):
+            return
+        if _is_dynamic(value):
+            self.add("INVALID_PARAMETER_VALUE", PreflightSeverity.ERROR, "Dynamic visual-target references are not supported.", location, active=active)
+            return
+        if self.db is None:
+            return
+        try:
+            if self._visual_target_profiles is None:
+                self._visual_target_profiles = {
+                    profile_id
+                    for profile_id, _name in self.db.list_visual_target_profile_options()
+                }
+        except Exception as exc:
+            self._visual_target_profile_lookup_error = str(exc)
+            self.add("MISSING_VISUAL_TARGET_PROFILE", self._lookup_failure_severity(), f"Could not verify visual target profiles: {exc}", location, active=active)
+            return
+        if value not in self._visual_target_profiles:
+            self.add(
+                "MISSING_VISUAL_TARGET_PROFILE",
+                PreflightSeverity.ERROR,
+                "The selected visual target profile does not exist.",
+                location,
+                active=active,
+            )
+
     def _validate_cross_fields(
         self,
         command_id: str,
@@ -1938,6 +1977,18 @@ class _Validator:
                     ),
                     active=active,
                 )
+
+        if command_id == "click_route":
+            start = "route_start_images" if params.get("start_source") == "images" else None
+            through = "target_profile" if params.get("pass_source") == "visual_target" else "route_pass_images"
+            for name in (start, through):
+                if name is not None and _is_missing(params.get(name)):
+                    self.add(
+                        "MISSING_PARAMETER", PreflightSeverity.ERROR,
+                        "Select the start or pass-through resource used by this route.",
+                        PreflightLocation(**{**location.__dict__, "parameter": name}),
+                        active=active,
+                    )
 
         if command_id == "type_text" and self.target is TargetKind.ANDROID:
             delay_names = ("min_delay", "max_delay", "minDelay", "maxDelay", "delay_ms")
@@ -2151,8 +2202,28 @@ class _Validator:
         *,
         active: bool,
     ) -> None:
+        from automadin.services.screenshot_export import filename_prefix, screenshot_box
+
+        if params.get("capture_mode") == "region":
+            try:
+                screenshot_box(params, (100_000, 100_000))
+            except ValueError as exc:
+                self.add(
+                    "INVALID_PARAMETER_VALUE", PreflightSeverity.ERROR, str(exc),
+                    PreflightLocation(**{**location.__dict__, "parameter": "capture_mode"}),
+                    active=active,
+                )
         if params.get("save_to_disk") is not True:
             return
+        if params.get("filename_mode") in {"sequence", "timestamp"}:
+            try:
+                filename_prefix(params.get("filename_prefix"))
+            except ValueError as exc:
+                self.add(
+                    "INVALID_PARAMETER_VALUE", PreflightSeverity.ERROR, str(exc),
+                    PreflightLocation(**{**location.__dict__, "parameter": "filename_prefix"}),
+                    active=active,
+                )
         raw_path = params.get("save_path", "")
         path_location = PreflightLocation(**{**location.__dict__, "parameter": "save_path"})
         if not isinstance(raw_path, str) or not raw_path.strip():

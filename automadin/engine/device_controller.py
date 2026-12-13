@@ -220,7 +220,7 @@ class AndroidDeviceController:
         duration_ms: int,
     ) -> None:
         duration_ms = int(duration_ms)
-        self._shell(
+        result = self._shell(
             "input",
             "swipe",
             str(start_x),
@@ -230,6 +230,7 @@ class AndroidDeviceController:
             str(duration_ms),
             timeout=_adb_gesture_timeout(duration_ms),
         )
+        result.check_returncode()
 
     def type_text(self, text: str, *, min_delay_ms: int, max_delay_ms: int) -> None:
         del min_delay_ms, max_delay_ms  # ADB sends this operation as one command.

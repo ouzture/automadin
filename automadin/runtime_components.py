@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import msvcrt
 import os
@@ -9,6 +10,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.request
 import uuid
@@ -28,6 +30,7 @@ from automadin.runtime import (
     is_frozen,
     managed_browsers_dir,
     managed_browsers_ready,
+    managed_ffmpeg_path,
     managed_runtime_dir,
 )
 
@@ -328,6 +331,50 @@ def install_adb(
             cancelled=cancelled,
             verify=verify,
         )
+
+
+FFMPEG_VERSION = "9.1"
+FFMPEG_BUILD = f"ffmpeg-{FFMPEG_VERSION}-essentials_build"
+FFMPEG_URL = f"https://github.com/GyanD/codexffmpeg/releases/download/{FFMPEG_VERSION}/{FFMPEG_BUILD}.zip"
+FFMPEG_SHA256 = "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd"
+
+
+def install_ffmpeg(data_dir: str | Path, *, progress: ProgressCallback,
+                   cancelled: CancelCallback = _not_cancelled) -> Path:
+    target = managed_ffmpeg_path(data_dir)
+    with runtime_install_lock(data_dir), tempfile.TemporaryDirectory(
+        dir=managed_runtime_dir(data_dir), prefix=".ffmpeg-"
+    ) as staging:
+        stage = Path(staging)
+        archive = stage / "package.zip"
+        digest = hashlib.sha256()
+        received = 0
+        with urllib.request.urlopen(FFMPEG_URL, timeout=30) as response, archive.open("wb") as out:
+            total = int(response.headers.get("Content-Length") or 0)
+            while chunk := response.read(1024 * 1024):
+                received += len(chunk)
+                if cancelled():
+                    raise RuntimeError("Installation cancelled.")
+                if received > 256 * 1024 * 1024:
+                    raise RuntimeError("FFmpeg download exceeds size limit.")
+                digest.update(chunk)
+                out.write(chunk)
+                progress(min(90, received * 90 // total) if total else 0, "Downloading FFmpeg…")
+        if digest.hexdigest() != FFMPEG_SHA256:
+            raise RuntimeError("FFmpeg download failed checksum verification.")
+        with zipfile.ZipFile(archive) as package:
+            for member, name in (("LICENSE", "LICENSE"), ("bin/ffmpeg.exe", "ffmpeg.exe")):
+                with package.open(f"{FFMPEG_BUILD}/{member}") as src, (stage / name).open("wb") as dest:
+                    shutil.copyfileobj(src, dest)
+        progress(95, "Checking FFmpeg…")
+        subprocess.run([str(stage / "ffmpeg.exe"), "-version"], check=True, capture_output=True,
+                       timeout=10, creationflags=subprocess.CREATE_NO_WINDOW)
+        if cancelled():
+            raise RuntimeError("Installation cancelled.")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        os.replace(stage / "LICENSE", target.parent / "LICENSE")
+        _replace_with_retry(stage / "ffmpeg.exe", target)
+        return target
 
 
 def _packaged_application_executable() -> Path | None:

@@ -38,3 +38,15 @@ an image anchor.
 OCR is probabilistic. Make regions tight, choose high-contrast text, normalize
 expected number formats, and treat uncertain results as a branch or explicit
 failure rather than silently continuing.
+
+## Save screenshots
+
+In a **Screenshot** command, enable **Save to Disk** and choose a **Save Folder**.
+Use **Sequence** for filenames such as `001.png` or `page_001.png`, or
+**Date and time** for names such as `page_20261211_101213.png`. Enter `page` as
+the prefix for either example. A sequence continues after the highest matching
+number in the folder.
+
+Open the command's **Preview** to see a filename example and select a crop.
+Drag around the region, then choose **Use selected region**. You can store the
+exported file path in a text variable for later steps.

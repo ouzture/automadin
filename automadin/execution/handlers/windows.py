@@ -149,7 +149,7 @@ def handle_win_click(cmd: FlowCommand, ctx: FlowContext) -> None:
     win_data = _get_win_data(ctx)
     hwnd = int(win_data["hwnd"])
     x, y = resolve_point(
-        cmd, ctx, "x", "y", default_unit="pixels", value_type=ValueType.INTEGER
+        cmd, ctx, "x", "y", default_unit="pixels", value_type=ValueType.NUMBER
     )
     click_type = cmd.params.get("click", "single")
     button = cmd.params.get("button", "left")

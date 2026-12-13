@@ -28,10 +28,13 @@ from automadin.runtime import (
     managed_adb_path,
     managed_browsers_dir,
     managed_runtime_dir,
+    managed_ffmpeg_path,
+    resolve_ffmpeg,
 )
 from automadin.runtime_components import (
     ADB_TERMS_URL,
     install_adb,
+    install_ffmpeg,
     install_playwright_browsers,
 )
 from automadin.services.qt_worker_lifecycle import (
@@ -73,6 +76,12 @@ class _InstallWorker(QThread):
 
     def run(self) -> None:
         try:
+            if self._component == "ffmpeg":
+                path = install_ffmpeg(
+                    self._data_dir, progress=self.progress.emit, cancelled=self._cancelled.is_set,
+                )
+                self.succeeded.emit(f"FFmpeg installed at {path}")
+                return
             if self._component == "adb":
                 path = install_adb(
                     self._data_dir,
@@ -201,6 +210,16 @@ class RuntimeManagerDialog(QDialog):
         adb_layout.addLayout(adb_row)
         layout.addWidget(adb_group)
 
+        decoder_group = QGroupBox("FFmpeg · falling Android targets")
+        decoder_row = QHBoxLayout(decoder_group)
+        self._decoder_status = QLabel()
+        self._decoder_status.setWordWrap(True)
+        decoder_row.addWidget(self._decoder_status, 1)
+        self._decoder_button = QPushButton("Install")
+        self._decoder_button.clicked.connect(lambda: self._start_install("ffmpeg"))
+        decoder_row.addWidget(self._decoder_button)
+        layout.addWidget(decoder_group)
+
         self._operation_status = QLabel()
         self._operation_status.setWordWrap(True)
         self._operation_status.setStyleSheet(f"color: {COLORS['warning']};")
@@ -283,6 +302,14 @@ class RuntimeManagerDialog(QDialog):
         )
 
         managed_adb = managed_adb_path(self._data_dir)
+        managed_decoder = managed_ffmpeg_path(self._data_dir)
+        decoder = resolve_ffmpeg(self._data_dir)
+        self._decoder_status.setText(
+            f"Managed decoder: {decoder}" if managed_decoder.is_file() else
+            f"External decoder: {decoder}" if decoder else
+            "Install FFmpeg Essentials for live Android target recognition."
+        )
+        self._decoder_button.setText("Repair" if managed_decoder.is_file() else "Install")
         managed_adb_root = managed_runtime_dir(self._data_dir) / "platform-tools"
         if managed_adb is not None:
             self._adb_package_status.setText(
@@ -334,13 +361,14 @@ class RuntimeManagerDialog(QDialog):
         self._pending_result = None
         self._cancel_requested = False
         self._close_requested = False
-        component_name = "ADB" if component == "adb" else "Playwright browsers"
+        component_name = {"adb": "ADB", "ffmpeg": "FFmpeg", "browsers": "Playwright browsers"}[component]
         self._operation_status.setText(f"Installing {component_name}…")
         self._operation_status.setVisible(True)
         self._progress.setVisible(True)
-        self._progress.setRange(0, 100 if component == "adb" else 0)
+        self._progress.setRange(0, 0 if component == "browsers" else 100)
         self._progress.setValue(0)
         self._browser_button.setEnabled(False)
+        self._decoder_button.setEnabled(False)
         self._adb_button.setEnabled(False)
         self._cancel_button.setVisible(True)
         self._cancel_button.setEnabled(True)
@@ -448,6 +476,7 @@ class RuntimeManagerDialog(QDialog):
         self._cancel_button.setText("Cancel")
         self._close_button.setEnabled(True)
         self._browser_button.setEnabled(True)
+        self._decoder_button.setEnabled(True)
         self._pending_result = None
         self._cancel_requested = False
         self._update_adb_button()

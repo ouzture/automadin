@@ -551,8 +551,26 @@ def adb_runtime_status(data_dir: str | Path) -> RuntimeComponentStatus:
     )
 
 
+_active_runtime_data_dir: Path | None = None
+
+
+def managed_ffmpeg_path(data_dir: str | Path) -> Path:
+    return managed_runtime_dir(data_dir) / "ffmpeg" / "ffmpeg.exe"
+
+
+def resolve_ffmpeg(data_dir: str | Path | None = None) -> str | None:
+    root = data_dir if data_dir is not None else _active_runtime_data_dir
+    if root is not None:
+        executable = managed_ffmpeg_path(root)
+        if executable.is_file():
+            return str(executable)
+    return shutil.which("ffmpeg")
+
+
 def configure_runtime(data_dir: str | Path) -> RuntimeConfiguration:
     """Select validated runtime components and replace stale environment overrides."""
+    global _active_runtime_data_dir
+    _active_runtime_data_dir = Path(data_dir)
     browsers = browser_runtime_status(data_dir)
     adb = adb_runtime_status(data_dir)
 

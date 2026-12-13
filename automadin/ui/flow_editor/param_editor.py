@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDoubleSpinBox,
+    QFileDialog,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -107,9 +108,17 @@ class NoScrollSpinBox(QSpinBox):
 class NoScrollDoubleSpinBox(QDoubleSpinBox):
     """QDoubleSpinBox that ignores wheel events unless it has focus."""
 
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
+    def __init__(self, *args: Any, trim_trailing_zeros: bool = False, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
+        self._trim_trailing_zeros = trim_trailing_zeros
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+
+    def textFromValue(self, value: float) -> str:  # noqa: N802
+        text = super().textFromValue(value)
+        decimal = self.locale().decimalPoint()
+        if getattr(self, "_trim_trailing_zeros", False) and decimal in text:
+            return text.rstrip(self.locale().zeroDigit()).removesuffix(decimal)
+        return text
 
     def wheelEvent(self, event: Any) -> None:  # noqa: N802
         if self.hasFocus():
@@ -294,6 +303,7 @@ class ParamEditorWidget(QWidget):
         capture_target_launcher: Callable[[str], None] | None = None,
         dynamic_target_launcher: Callable[[str], None] | None = None,
         visual_rule_launcher: Callable[[str, str], str | None] | None = None,
+        visual_target_profile_launcher: Callable[[str, str], str | None] | None = None,
         android_package_launcher: Callable[[str], None] | None = None,
         value_catalog: FlowValueCatalog | None = None,
         builtin_types: Mapping[str, ValueType] | None = None,
@@ -309,6 +319,7 @@ class ParamEditorWidget(QWidget):
         self._capture_target_launcher = capture_target_launcher
         self._dynamic_target_launcher = dynamic_target_launcher
         self._visual_rule_launcher = visual_rule_launcher
+        self._visual_target_profile_launcher = visual_target_profile_launcher
         self._android_package_launcher = android_package_launcher
         self._value_catalog = value_catalog
         self._builtin_types = dict(builtin_types or {})
@@ -368,6 +379,8 @@ class ParamEditorWidget(QWidget):
             return self._create_key_list_widget(value)
         elif ptype == "visual_rule":
             return self._create_visual_rule_widget(value)
+        elif ptype == "visual_target_profile":
+            return self._create_visual_target_profile_widget(value)
         elif ptype == "flow_reference":
             return self._create_flow_reference_widget(value)
         elif ptype == "variable_target":
@@ -769,6 +782,21 @@ class ParamEditorWidget(QWidget):
         edit = QLineEdit(str(value) if value else "")
         edit.setPlaceholderText(self._param_def.get("label", ""))
         edit.textChanged.connect(lambda text: self._on_change(self._param_name, text))
+        if self._param_def.get("directory_picker"):
+            row = QWidget()
+            layout = QHBoxLayout(row)
+            layout.setContentsMargins(0, 0, 0, 0)
+            layout.addWidget(edit, 1)
+            browse = QPushButton("Browse…")
+
+            def choose_directory() -> None:
+                directory = QFileDialog.getExistingDirectory(row, "Choose screenshot save folder", edit.text())
+                if directory:
+                    edit.setText(directory)
+
+            browse.clicked.connect(choose_directory)
+            layout.addWidget(browse)
+            return row
 
         def _insert(text: str) -> None:
             edit.insert(text)
@@ -906,7 +934,7 @@ class ParamEditorWidget(QWidget):
         return spin
 
     def _create_double_widget(self, value: Any) -> QWidget:
-        spin = NoScrollDoubleSpinBox()
+        spin = NoScrollDoubleSpinBox(trim_trailing_zeros=self._param_def.get("trim_trailing_zeros", False))
         name_lower = self._param_name.lower()
         if "min" in self._param_def or "max" in self._param_def:
             spin.setRange(
@@ -923,6 +951,8 @@ class ParamEditorWidget(QWidget):
         else:
             spin.setSingleStep(0.1)
             spin.setDecimals(2)
+        if "decimals" in self._param_def:
+            spin.setDecimals(int(self._param_def["decimals"]))
         spin.setValue(float(value) if value is not None else 0.0)
         spin.valueChanged.connect(lambda v: self._on_change(self._param_name, v))
         return spin
@@ -1508,6 +1538,91 @@ class ParamEditorWidget(QWidget):
             if combo.findData(updated) < 0:
                 combo.addItem(resource_display_label(updated), updated)
             combo.setCurrentIndex(combo.findData(updated))
+
+        manage.clicked.connect(launch)
+        layout.addWidget(manage)
+        return container
+
+    def _create_visual_target_profile_widget(self, value: Any) -> QWidget:
+        options = (
+            self._db.list_visual_target_profile_options()
+            if self._db is not None
+            and hasattr(self._db, "list_visual_target_profile_options")
+            else []
+        )
+        combo = NoScrollComboBox()
+        combo.setEditable(False)
+        optional = bool(self._param_def.get("optional", False))
+        combo.addItem("(none)" if optional else "Select a visual target…", "")
+        folder_index = (
+            self._db.workspace_folder_index()
+            if self._db is not None
+            and hasattr(self._db, "workspace_folder_index")
+            else None
+        )
+        for profile_id, name in sorted(options, key=lambda item: resource_sort_key(item[1])):
+            display_path = (
+                folder_index.display_path(name)
+                if folder_index is not None
+                else name
+            )
+            combo.addItem(resource_display_label(display_path), profile_id)
+            combo.setItemData(
+                combo.count() - 1,
+                display_path,
+                Qt.ItemDataRole.ToolTipRole,
+            )
+        current = str(value) if value else ""
+        index = combo.findData(current)
+        if current and index < 0:
+            combo.addItem("Missing visual target", current)
+            index = combo.findData(current)
+        if index >= 0:
+            combo.setCurrentIndex(index)
+        combo.currentIndexChanged.connect(
+            lambda _idx: self._on_change(
+                self._param_name,
+                combo.currentData() or "",
+            )
+        )
+        if self._visual_target_profile_launcher is None:
+            return combo
+        container = QWidget()
+        layout = QHBoxLayout(container)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(6)
+        layout.addWidget(combo, 1)
+        manage = QPushButton("Create / edit / test…")
+        manage.setObjectName("visualTargetProfileEditorButton")
+
+        def launch() -> None:
+            selected = str(combo.currentData() or "")
+            updated = self._visual_target_profile_launcher(self._param_name, selected)
+            if not updated:
+                return
+            updated_name = next(
+                (
+                    name
+                    for profile_id, name in self._db.list_visual_target_profile_options()
+                    if profile_id == updated
+                ),
+                "Visual target",
+            )
+            updated_index = combo.findData(updated)
+            if updated_index < 0:
+                combo.addItem(resource_display_label(updated_name), updated)
+                updated_index = combo.findData(updated)
+            else:
+                combo.setItemText(
+                    updated_index,
+                    resource_display_label(updated_name),
+                )
+                combo.setItemData(
+                    updated_index,
+                    updated_name,
+                    Qt.ItemDataRole.ToolTipRole,
+                )
+            combo.setCurrentIndex(updated_index)
 
         manage.clicked.connect(launch)
         layout.addWidget(manage)

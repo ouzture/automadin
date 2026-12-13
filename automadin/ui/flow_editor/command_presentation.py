@@ -6,7 +6,7 @@ authoritative source for parameter types, defaults, and execution behavior.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Literal
 
 
@@ -679,14 +679,25 @@ COMMAND_PRESENTATIONS: dict[str, CommandPresentation] = {
                 label="Capture",
                 default_expanded=True,
                 summary="Capture current device",
-                rows=(PresentationRow((field("save_to_disk", "medium"),)),),
+                rows=(
+                    PresentationRow((field("capture_mode"), field("save_to_disk"))),
+                    PresentationRow((field("capture_left"), field("capture_top"),
+                                     field("capture_right"), field("capture_bottom")),
+                                    visible_when=equals_rule("capture_mode", "region")),
+                ),
             ),
             PresentationSection(
                 key="save",
                 label="Save",
-                summary="Save directory",
+                default_expanded=True,
+                summary="Folder and filename",
                 visible_when=VisibilityRule("save_to_disk", True),
-                rows=(PresentationRow((field("save_path", "full"),)),),
+                rows=(
+                    PresentationRow((field("save_path", "full"),)),
+                    PresentationRow((field("filename_mode"), field("filename_prefix", "full",
+                                    when_any=("filename_mode", ("sequence", "timestamp"))))),
+                    PresentationRow((field("saved_path_variable", "full"),)),
+                ),
             ),
             _timing_section("pause_ms", "min_wait_time"),
         ),
@@ -1529,6 +1540,110 @@ COMMAND_PRESENTATIONS: dict[str, CommandPresentation] = {
                     "variables. Timing details can also be written to the run log."
                 ),
                 rows=(PresentationRow((field("log_timing", "medium"),)),),
+            ),
+            PresentationSection(
+                key="failure",
+                label="Failure",
+                summary="Use On Error setting",
+                rows=(),
+                include_error_policy=True,
+            ),
+        ),
+    ),
+    "click_route": CommandPresentation(
+        layout="guided",
+        sections=(
+            PresentationSection(
+                key="start", label="Start from", default_expanded=True,
+                rows=(
+                    PresentationRow((field("start_source"),)),
+                    PresentationRow((field("start_x"), field("start_y")),
+                                    visible_when=equals_rule("start_source", "position")),
+                    PresentationRow((field("route_start_images", "full"),),
+                                    visible_when=equals_rule("start_source", "images")),
+                ),
+            ),
+            PresentationSection(
+                key="pass", label="Pass through", default_expanded=True,
+                rows=(
+                    PresentationRow((field("pass_source"),)),
+                    PresentationRow((field("route_pass_images", "full"),),
+                                    visible_when=equals_rule("pass_source", "images")),
+                    PresentationRow((field("target_profile", "full"),),
+                                    visible_when=equals_rule("pass_source", "visual_target")),
+                ),
+            ),
+            PresentationSection(
+                key="destination", label="Click destination", default_expanded=True,
+                description="Add eligible images in click priority order.",
+                rows=(
+                    PresentationRow((field("images", "full"),)),
+                    PresentationRow((field("color_match"), field("color_tolerance", when=("color_match", True)))),
+                ),
+            ),
+            replace(IMAGE_SCOPE_SECTION, label="Destination search region"),
+            PresentationSection(
+                key="settings", label="Timing and tolerance", summary="Route settings",
+                rows=(
+                    PresentationRow((field("route_tolerance"), field("threshold"), field("timeout_ms"))),
+                    PresentationRow((field("intercept_delay_ms"),),
+                                    visible_when=equals_rule("pass_source", "visual_target")),
+                ),
+            ),
+            PresentationSection(
+                key="action", label="Action", default_expanded=True,
+                rows=(PresentationRow((field("preview_only"),)),), include_error_policy=True,
+            ),
+        ),
+    ),
+    "click_visual_target": CommandPresentation(
+        layout="guided",
+        sections=(
+            PresentationSection(
+                key="target",
+                label="Visual Target",
+                default_expanded=True,
+                summary="Reusable taught target",
+                description=(
+                    "Choose an existing visual target, or create and test one "
+                    "without leaving this command."
+                ),
+                rows=(PresentationRow((field("target_profile", "full"),)),),
+            ),
+            PresentationSection(
+                key="action",
+                label="Action",
+                default_expanded=True,
+                summary="Confirm, then click safely",
+                rows=(
+                    PresentationRow(
+                        (
+                            field("click", "short"),
+                            field("hold_duration_ms", "compact"),
+                            field("preview_only", "medium"),
+                        )
+                    ),
+                    PresentationRow(
+                        (
+                            field("confirmation_mode", "medium"),
+                            field("click_position_mode", "medium"),
+                        ),
+                        label="Profile overrides",
+                    ),
+                ),
+            ),
+            PresentationSection(
+                key="timing",
+                label="Timing",
+                summary="Five-second timeout",
+                rows=(
+                    PresentationRow(
+                        (
+                            field("timeout_ms", "compact"),
+                            field("frame_interval_ms", "compact"),
+                        )
+                    ),
+                ),
             ),
             PresentationSection(
                 key="failure",

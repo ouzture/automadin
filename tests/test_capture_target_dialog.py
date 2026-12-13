@@ -6,6 +6,8 @@ import io
 import os
 import time
 from pathlib import Path
+
+import pytest
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -462,6 +464,7 @@ def test_all_image_driven_commands_share_the_image_list_integration() -> None:
 
     assert image_commands == {
         "click_dynamic_target",
+        "click_route",
         "click_image",
         "find_image",
         "if_image",
@@ -511,8 +514,17 @@ def _draft(name: str = "Mobile/New Target") -> CaptureTargetDraft:
     )
 
 
+@pytest.mark.parametrize(
+    "command_id, parameter",
+    [
+        ("if_image", "images"),
+        ("click_route", "images"),
+        ("click_route", "route_start_images"),
+        ("click_route", "route_pass_images"),
+    ],
+)
 def test_flow_editor_guarded_commit_saves_once_appends_once_and_marks_dirty(
-    tmp_path: Path,
+    tmp_path: Path, command_id: str, parameter: str,
 ) -> None:
     _app()
     database = DatabaseService(str(tmp_path / "editor-success.db"))
@@ -522,8 +534,8 @@ def test_flow_editor_guarded_commit_saves_once_appends_once_and_marks_dirty(
         capture_controller=object(),  # type: ignore[arg-type]
     )
     command = FlowCommand(
-        "if_image",
-        params={"images": ["Mobile/Existing"], "threshold": 0.80},
+        command_id,
+        params={parameter: ["Mobile/Existing"], "threshold": 0.80},
     )
     editor._flow.commands = [command]
     editor._mark_clean()
@@ -539,9 +551,9 @@ def test_flow_editor_guarded_commit_saves_once_appends_once_and_marks_dirty(
             "automadin.ui.flow_editor.capture_target_dialog.CaptureTargetDialog",
             _DraftDialog,
         ):
-            editor._launch_capture_target(command, "images")
+            editor._launch_capture_target(command, parameter)
 
-        assert command.params["images"] == [
+        assert command.params[parameter] == [
             "Mobile/Existing",
             "Mobile/New Target",
         ]

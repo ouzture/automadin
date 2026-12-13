@@ -12,6 +12,7 @@ from PySide6.QtCore import QObject, QThread, Signal, Slot
 
 from automadin.engine.browser_session import BrowserSessionHandle
 from automadin.execution.context import FlowContext
+from automadin.execution.executor import CommandNotMatched
 from automadin.models.device import BrowserDevice, DeviceSession
 from automadin.models.flow import FlowCommand
 from automadin.services.browser_profile_leases import ProfileUse
@@ -105,6 +106,8 @@ class _RunStepWorker(QThread):
                 self.step_id,
             )
             outcome = "cancelled" if self._context.is_stopped else "failed"
+            if outcome == "failed" and self._command.id == "click_route" and isinstance(exc, CommandNotMatched):
+                failure_message = str(exc)
             if self._context.hook_probe_only and outcome == "failed":
                 detail = str(exc).strip()
                 failure_message = (
@@ -159,6 +162,7 @@ class RunStepOperationController(QObject):
 
     state_changed = Signal(str, str, str)
     succeeded = Signal(str, str)
+    route_preview_ready = Signal(bytes)
     failed = Signal(str, str, str)
     cancelled = Signal(str, str)
     probe_completed = Signal(str, str, object)
@@ -438,6 +442,8 @@ class RunStepOperationController(QObject):
             self._clear_active(operation_id, step_id)
             if outcome == "succeeded":
                 self.succeeded.emit(operation_id, step_id)
+                if context is not None and context.route_preview_screenshot:
+                    self.route_preview_ready.emit(context.route_preview_screenshot)
                 if probe_results:
                     self.probe_completed.emit(operation_id, step_id, probe_results)
             elif outcome == "cancelled":

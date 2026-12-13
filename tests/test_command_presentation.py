@@ -149,6 +149,26 @@ def test_phase_e_covers_every_remaining_command_family() -> None:
         assert category_ids <= set(COMMAND_PRESENTATIONS)
 
 
+def test_screenshot_percentages_hide_padding_without_losing_precision() -> None:
+    from PySide6.QtCore import QLocale
+
+    from automadin.ui.flow_editor.param_editor import NoScrollDoubleSpinBox
+
+    _app()
+    spin = NoScrollDoubleSpinBox(trim_trailing_zeros=True)
+    spin.setDecimals(4)
+    spin.setLocale(QLocale("en_GB"))
+    spin.setValue(34)
+    assert spin.text() == "34"
+    spin.setValue(34.1256)
+    assert spin.text() == "34.1256"
+    spin.setLocale(QLocale("de_DE"))
+    spin.setValue(7.7)
+    assert spin.text() == "7,7"
+    assert spin.value() == 7.7
+    spin.deleteLater()
+
+
 def test_screenshot_save_path_is_visible_only_when_saving() -> None:
     card, command, _editor = _card("screenshot")
 

@@ -42,7 +42,7 @@ class FolderManagementDialog(QDialog):
         layout.addWidget(title)
 
         explanation = QLabel(
-            "Folders organize flows, run setups, visual rules, and images together. "
+            "Folders organize flows, run setups, visual rules, visual targets, and images together. "
             "They are created by their contents, so removing a folder safely moves "
             "its contents to the parent instead of deleting them."
         )
@@ -138,7 +138,7 @@ class FolderManagementDialog(QDialog):
             "Remove Folder",
             f"Remove folder '{source}'?\n\n"
             f"All resources and subfolders inside it will move to {destination_label}. "
-            "No flows, images, visual rules, or run setups will be deleted.",
+            "No flows, images, visual rules, visual targets, or run setups will be deleted.",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )

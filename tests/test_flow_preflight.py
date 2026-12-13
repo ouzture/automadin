@@ -22,10 +22,12 @@ class FakeDatabase:
         *,
         images: Iterable[str] = (),
         visual_rules: Iterable[str] = (),
+        visual_target_profiles: Iterable[tuple[str, str]] = (),
         flows: Iterable[AutomationFlow] = (),
     ) -> None:
         self._images = tuple(images)
         self._visual_rules = tuple(visual_rules)
+        self._visual_target_profiles = tuple(visual_target_profiles)
         self._flows = {flow.name: flow for flow in flows}
 
     def list_images(self) -> list[dict[str, object]]:
@@ -36,6 +38,9 @@ class FakeDatabase:
 
     def list_visual_rules(self) -> list[str]:
         return list(self._visual_rules)
+
+    def list_visual_target_profile_options(self) -> list[tuple[str, str]]:
+        return list(self._visual_target_profiles)
 
     def load_flow(self, name: str) -> AutomationFlow | None:
         return self._flows.get(name)
@@ -146,6 +151,35 @@ def test_dynamic_target_requires_only_its_active_detector_source() -> None:
     )
     assert not issues_with(valid_rule, "MISSING_PARAMETER")
     assert not issues_with(valid_rule, "EMPTY_IMAGE_LIST")
+
+
+def test_visual_target_profile_reference_is_preflighted() -> None:
+    profile_id = "11111111-1111-1111-1111-111111111111"
+    missing = preflight_flow(
+        flow(
+            "Visual Target",
+            command(
+                "click_visual_target",
+                params={"target_profile": profile_id},
+            ),
+        ),
+        db=FakeDatabase(),
+    )
+    assert issues_with(missing, "MISSING_VISUAL_TARGET_PROFILE")
+
+    valid = preflight_flow(
+        flow(
+            "Visual Target",
+            command(
+                "click_visual_target",
+                params={"target_profile": profile_id},
+            ),
+        ),
+        db=FakeDatabase(
+            visual_target_profiles=((profile_id, "Targets/Snowflake"),)
+        ),
+    )
+    assert not issues_with(valid, "MISSING_VISUAL_TARGET_PROFILE")
 
 
 def assert_issue(

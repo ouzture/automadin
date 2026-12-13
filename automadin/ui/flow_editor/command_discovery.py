@@ -51,6 +51,7 @@ _PURPOSE_COMMANDS: dict[str, tuple[str, ...]] = {
     "interaction": (
         "click_position", "click_image", "type_text", "clear_text_field",
         "swipe", "press_keycode", "click_best_target", "click_dynamic_target",
+        "click_visual_target", "click_route",
         "click_element", "scroll_browser", "input_fill",
         "win_click", "win_drag", "win_key", "win_type", "win_scroll",
         "win_focus", "win_click_image", "win_drag_image",
@@ -96,12 +97,14 @@ _GENERAL_COMMANDS = {
 _ALL_TARGET_COMMANDS = {
     "click_position", "click_image", "type_text", "click_best_target",
     "click_dynamic_target", "read_screen_text", "screenshot", "find_image",
+    "click_visual_target", "click_route",
     "if_image", "while",
 }
 
 _BROWSER_ANDROID_COMMANDS = {"clear_text_field", "swipe", "press_keycode"}
 
 _KEYWORDS: dict[str, tuple[str, ...]] = {
+    "click_route": ("tap", "intercept", "path", "destination"),
     "click_position": ("tap", "coordinates", "screen"),
     "click_image": ("tap", "picture", "template", "visual"),
     "type_text": ("keyboard", "write", "input"),
@@ -111,6 +114,9 @@ _KEYWORDS: dict[str, tuple[str, ...]] = {
     "click_best_target": ("game", "blob", "score", "visual"),
     "click_dynamic_target": (
         "game", "animated", "moving", "morphing", "track", "intercept", "predict", "visual"
+    ),
+    "click_visual_target": (
+        "game", "animated", "moving", "rotating", "snowflake", "track", "visual"
     ),
     "read_screen_text": ("ocr", "recognize", "number", "capture"),
     "screenshot": ("capture", "screen", "image"),

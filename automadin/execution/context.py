@@ -134,6 +134,10 @@ class FlowContext:
 
         # Scratch space for handler-produced artefacts (e.g. last screenshot).
         self._last_screenshot: bytes | None = None
+        self.screenshot_export_preview: bytes | None = None
+        self.route_preview_screenshot: bytes | None = None
+        self.route_live_preview = False
+        self.route_preview_frame: tuple[bytes, str, str | None] | None = None
 
         # Set by executor before each command so listeners can auto-prefix.
         self.current_short_id: str = ""

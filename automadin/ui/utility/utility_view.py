@@ -1189,9 +1189,10 @@ class UtilityView(QWidget):
             name = cmd.params.get("image_name")
             if name:
                 out.add(name)
-            images = cmd.params.get("images")
-            if isinstance(images, list):
-                out.update(str(n) for n in images if n)
+            for key in ("images", "route_start_images", "route_pass_images", "search_anchor_images"):
+                images = cmd.params.get(key)
+                if isinstance(images, list):
+                    out.update(str(n) for n in images if n)
             self._collect_image_refs(cmd.children, out)
             self._collect_image_refs(cmd.else_children, out)
 
@@ -1364,9 +1365,10 @@ class UtilityView(QWidget):
         for cmd in commands:
             if cmd.params.get("image_name") == old_name:
                 cmd.params["image_name"] = new_name
-            images = cmd.params.get("images")
-            if isinstance(images, list):
-                cmd.params["images"] = [new_name if n == old_name else n for n in images]
+            for key in ("images", "route_start_images", "route_pass_images", "search_anchor_images"):
+                images = cmd.params.get(key)
+                if isinstance(images, list):
+                    cmd.params[key] = [new_name if n == old_name else n for n in images]
             self._update_image_refs(cmd.children, old_name, new_name)
             self._update_image_refs(cmd.else_children, old_name, new_name)
 

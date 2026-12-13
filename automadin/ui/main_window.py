@@ -46,6 +46,7 @@ from automadin.services.database_transfer import (
     stage_database_import,
 )
 from automadin.services.screen_capture import ScreenCaptureService
+from automadin.services.capture_burst import CaptureBurstService
 from automadin.services.ocr import configured_tesseract_engine
 from automadin.services.scheduler_host import SchedulerHost
 from automadin.services.windows_startup import (
@@ -77,6 +78,7 @@ from automadin.ui.ocr_setup_dialog import OcrSetupDialog
 from automadin.ui.android_file_browser import AndroidFileBrowserView
 from automadin.ui.browser_profile_import_dialog import BrowserProfileImportDialog
 from automadin.ui.capture_controller import CaptureOperationController
+from automadin.ui.capture_burst_controller import CaptureBurstOperationController
 from automadin.ui.device_selector import DeviceSelectorWidget
 from automadin.ui.diagnostics_dialog import (
     DiagnosticsDialog,
@@ -336,6 +338,9 @@ class MainWindow(QMainWindow):
             ScreenCaptureService(self._session_service),
             parent=self,
         )
+        self._burst_capture_controller = CaptureBurstOperationController(
+            CaptureBurstService(ScreenCaptureService(self._session_service)), parent=self
+        )
 
         self.setWindowTitle("Automadin")
         try:
@@ -582,6 +587,7 @@ class MainWindow(QMainWindow):
             self._session_service,
             self._device_selector,
             capture_controller=self._capture_controller,
+            burst_capture_controller=self._burst_capture_controller,
         )
         add_section("Build")
         add_page("flows", "Flows", self._flow_editor)
@@ -617,6 +623,7 @@ class MainWindow(QMainWindow):
             self._session_service,
             self._device_selector,
             capture_controller=self._capture_controller,
+            burst_capture_controller=self._burst_capture_controller,
         )
         add_section("Library")
         add_page("library", "Automation library", self._management)
@@ -635,7 +642,7 @@ class MainWindow(QMainWindow):
             changes: dict[str, list[tuple[str, str]]],
         ) -> None:
             self._flow_editor.on_resources_renamed(changes)
-            for kind in ("flow", "image", "visual_rule"):
+            for kind in ("flow", "image", "visual_rule", "visual_target_profile"):
                 if changes.get(kind):
                     self._management.refresh_resource_list(kind)
             if changes.get("image"):
@@ -655,6 +662,7 @@ class MainWindow(QMainWindow):
 
         def handle_resource_saved(kind: str, _name: str) -> None:
             self._management.refresh_resource_list(kind)
+            self._flow_editor.on_resource_saved(kind, _name)
             if kind == "image":
                 self._utility.refresh_image_library()
 
@@ -663,6 +671,7 @@ class MainWindow(QMainWindow):
         self._utility.resource_renamed.connect(handle_resource_renamed)
         self._flow_editor.resource_renamed.connect(handle_resource_renamed)
         self._management.resource_deleted.connect(handle_resource_deleted)
+        self._management.resource_saved.connect(handle_resource_saved)
         self._utility.resource_deleted.connect(handle_resource_deleted)
         self._flow_editor.resource_deleted.connect(handle_resource_deleted)
         self._flow_editor.resource_saved.connect(handle_resource_saved)
@@ -1632,6 +1641,14 @@ class MainWindow(QMainWindow):
                 "Finishing screenshot capture. Please wait a moment, then close Automadin again.",
                 8000,
             )
+            event.ignore()
+            return
+        burst_capture_controller = getattr(self, "_burst_capture_controller", None)
+        if (
+            burst_capture_controller is not None
+            and not burst_capture_controller.shutdown()
+        ):
+            self.statusBar().showMessage("Finishing visual target capture. Please wait a moment, then close Automadin again.", 8000)
             event.ignore()
             return
         if not self._flow_runner.shutdown():

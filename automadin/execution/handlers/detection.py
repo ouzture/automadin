@@ -294,16 +294,17 @@ def _take_screenshot_for_device(
 
 
 def handle_screenshot(cmd: FlowCommand, ctx: FlowContext) -> None:
-    """Take a screenshot from the current device (browser, android, or windows)."""
-    import re
-    from datetime import datetime
-    from pathlib import Path
+    """Capture the full surface and optionally export a cropped PNG."""
+    from automadin.services.screenshot_export import crop_screenshot, write_screenshot
 
     screenshot_bytes = _take_screenshot_for_device(ctx)
     if screenshot_bytes is None:
         raise RuntimeError("Failed to take screenshot: unsupported device type or error")
+    exported = crop_screenshot(screenshot_bytes, cmd.params)
     ctx.set_variable("_last_screenshot", "captured")
+    # Find Image uses this frame for coordinates on the original surface.
     ctx._last_screenshot = screenshot_bytes
+    ctx.screenshot_export_preview = exported if exported is not screenshot_bytes else None
     if ctx.listener:
         ctx.listener.on_log("Screenshot captured")
 
@@ -317,24 +318,17 @@ def handle_screenshot(cmd: FlowCommand, ctx: FlowContext) -> None:
     if not save_to_disk:
         return
 
-    save_path = str(cmd.params.get("save_path", "")).strip()
-    if not save_path:
-        raise RuntimeError("screenshot: 'Save Directory' is required when 'Save to Disk' is enabled")
+    path = write_screenshot(exported, cmd.params, ctx.session.device)
+    output = cmd.params.get("saved_path_variable")
+    if output:
+        try:
+            ctx.set_output_variable(output, str(path))
+        except Exception as exc:
+            from automadin.execution.executor import NonRetryableCommandError
 
-    save_dir = Path(save_path)
-    if not save_dir.is_dir():
-        raise RuntimeError(f"screenshot: directory does not exist: {save_path}")
-
-    device = ctx.session.device
-    raw_name = getattr(device, "name", None) or getattr(device, "id", None) or "device"
-    safe_name = re.sub(r"[^\w\-]", "_", str(raw_name)).strip("_") or "device"
-    ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-    filename = f"{safe_name}-{ts}.png"
-    filepath = save_dir / filename
-    filepath.write_bytes(screenshot_bytes)
-
+            raise NonRetryableCommandError(f"Screenshot saved to {path}, but its path could not be stored.") from exc
     if ctx.listener:
-        ctx.listener.on_log(f"Screenshot saved: {filepath}")
+        ctx.listener.on_log(f"Screenshot saved: {path}")
 
 
 def handle_read_screen_text(cmd: FlowCommand, ctx: FlowContext) -> None:

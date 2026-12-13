@@ -8,7 +8,7 @@ from dataclasses import replace
 from typing import Any
 
 from PySide6.QtCore import QTimer, Qt, Signal
-from PySide6.QtGui import QAction, QBrush, QColor, QCursor, QFont, QPainter, QPalette, QPen
+from PySide6.QtGui import QAction, QBrush, QColor, QCursor, QFont, QPainter, QPalette, QPen, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
@@ -98,6 +98,7 @@ from automadin.ui.resource_path_dialog import ResourcePathDialog
 from automadin.ui.resource_tree import ResourceTreeWidget
 from automadin.ui.theme import CATEGORY_COLORS, COLORS
 from automadin.ui.capture_controller import CaptureOperationController
+from automadin.ui.capture_burst_controller import CaptureBurstOperationController
 
 
 def _load_command_types() -> dict[str, dict[str, Any]]:
@@ -241,6 +242,7 @@ class FlowEditorView(QWidget):
         parent: QWidget | None = None,
         *,
         capture_controller: CaptureOperationController | None = None,
+        burst_capture_controller: CaptureBurstOperationController | None = None,
         run_step_controller: RunStepOperationController | None = None,
     ) -> None:
         super().__init__(parent)
@@ -248,6 +250,7 @@ class FlowEditorView(QWidget):
         self._session_service = session_service
         self._device_selector = device_selector  # shared from MainWindow
         self._capture_controller = capture_controller
+        self._burst_capture_controller = burst_capture_controller
         self._flow = AutomationFlow(
             name="Untitled",
             value_model_version=CURRENT_FLOW_VALUE_MODEL_VERSION,
@@ -270,6 +273,8 @@ class FlowEditorView(QWidget):
         self._run_step_controller.cancelled.connect(
             self._on_run_step_cancelled
         )
+        self._run_step_controller.route_preview_ready.connect(self._show_route_preview)
+        self._live_route_dialog = None
         self._run_step_controller.probe_completed.connect(
             self._on_hook_probe_completed
         )
@@ -1198,7 +1203,8 @@ class FlowEditorView(QWidget):
         param_name: str,
     ) -> None:
         """Stage and atomically apply one captured image-list target."""
-        if param_name != "images":
+        route_image_lists = ("route_start_images", "route_pass_images", "search_anchor_images")
+        if param_name != "images" and (command.id != "click_route" or param_name not in route_image_lists):
             return
         if self._capture_controller is None:
             QMessageBox.information(
@@ -1218,6 +1224,8 @@ class FlowEditorView(QWidget):
             for param in command_definition.get("params", [])
             if param.get("name")
         }
+        if param_name == "search_anchor_images":
+            supported_params.clear()
         current_images = command.params.get(param_name)
         suggested_group = ""
         if isinstance(current_images, list) and current_images:
@@ -1439,6 +1447,87 @@ class FlowEditorView(QWidget):
         self.resource_saved.emit("visual_rule", updated.name)
         return updated.name
 
+    def _launch_visual_target_profile_editor(
+        self,
+        command: FlowCommand,
+        param_name: str,
+        current_profile_id: str,
+    ) -> str | None:
+        from automadin.ui.visual_target_profile_dialog import VisualTargetProfileDialog
+
+        existing = (
+            self._db.load_visual_target_profile_by_id(current_profile_id)
+            if current_profile_id
+            else None
+        )
+        if current_profile_id and existing is None:
+            QMessageBox.warning(self, "Visual Target Missing", "The selected target no longer exists. Select another target before editing.")
+            return None
+        saved_profile = None
+        renames = []
+
+        def save_profile(profile) -> bool:
+            nonlocal existing, saved_profile
+            collision = find_resource_collision(
+                profile.name, self._db.list_visual_target_profiles(),
+                ignore_path=existing.name if existing is not None else "",
+            )
+            if collision is not None:
+                QMessageBox.warning(self, "Name Taken", f"'{collision}' already exists.")
+                return False
+            if existing is not None and self._db.load_visual_target_profile_by_id(existing.profile_id) is None:
+                QMessageBox.warning(self, "Visual Target Changed", "The selected target no longer exists. Reopen the editor and try again.")
+                return False
+            old_name = existing.name if existing is not None else ""
+            self._db.save_visual_target_profile(profile)
+            if old_name and profile.name != old_name:
+                renames.append((old_name, profile.name))
+            command.params[param_name] = profile.profile_id
+            if existing is None and profile.recognition_mode == "falling_v1":
+                command.params["preview_only"] = True
+            existing = saved_profile = profile
+            self._on_command_metadata_changed(command)
+            return True
+
+        dialog = VisualTargetProfileDialog(
+            existing=existing,
+            new_falling=existing is None,
+            save_callback=save_profile,
+            device_selector=self._device_selector,
+            burst_controller=self._burst_capture_controller,
+            parent=self,
+        )
+        try:
+            accepted = dialog.exec() == QDialog.DialogCode.Accepted
+            if accepted and dialog.draft is not None and not dialog.persisted:
+                save_profile(dialog.draft.profile)
+        finally:
+            dialog.deleteLater()
+        if saved_profile is None:
+            return None
+        # Refresh after the modal editor returns, so its originating picker remains alive.
+        card = self._card_by_step_id.get(command.step_id)
+        if card is not None:
+            card._schedule_params_rebuild()
+        for old_name, new_name in renames:
+            self.resource_renamed.emit("visual_target_profile", old_name, new_name)
+        self.resource_saved.emit("visual_target_profile", saved_profile.name)
+        return saved_profile.profile_id
+
+    def preview_screenshot(self, command: FlowCommand) -> None:
+        if self._capture_controller is None or self._device_selector is None:
+            QMessageBox.information(self, "Preview Unavailable", "Connect to a target to preview a screenshot.")
+            return
+        from automadin.ui.flow_editor.screenshot_preview_dialog import ScreenshotPreviewDialog
+
+        dialog = ScreenshotPreviewDialog(
+            command, device_selector=self._device_selector, capture_controller=self._capture_controller, parent=self,
+        )
+        if dialog.exec() == QDialog.DialogCode.Accepted and dialog.region_params:
+            command.params.update(dialog.region_params)
+            self._rebuild_cards()
+        dialog.deleteLater()
+
     def preview_screen_text(self, command: FlowCommand) -> None:
         """Open a side-effect-free OCR preview for one command snapshot."""
         if self._capture_controller is None:
@@ -1503,7 +1592,26 @@ class FlowEditorView(QWidget):
         """Run the complete detector/tracker strategy without sending input."""
         preview = FlowCommand.from_dict(command.to_dict())
         preview.params["preview_only"] = True
-        self.run_single_command(preview)
+        self.run_single_command(preview, live_route=command.id == "click_route")
+
+    def _show_route_preview(self, screenshot: bytes) -> None:
+        from automadin.ui.widgets.interactive_screenshot import InteractiveScreenshotWidget
+
+        pixmap = QPixmap()
+        if not pixmap.loadFromData(screenshot):
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Route Preview")
+        layout = QVBoxLayout(dialog)
+        image = InteractiveScreenshotWidget()
+        image.set_screenshot_pixmap(pixmap)
+        layout.addWidget(image, 1)
+        controls = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        controls.rejected.connect(dialog.reject)
+        layout.addWidget(controls)
+        dialog.resize(850, 720)
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.open()
 
     @staticmethod
     def _append_canonical_image(value: Any, name: str) -> list[str]:
@@ -1532,9 +1640,10 @@ class FlowEditorView(QWidget):
                 scalar = item.params.get("image_name")
                 if isinstance(scalar, str) and scalar:
                     names.add(scalar)
-                images = item.params.get("images")
-                if isinstance(images, list):
-                    names.update(str(name) for name in images if name)
+                for key in ("images", "route_start_images", "route_pass_images", "search_anchor_images"):
+                    images = item.params.get(key)
+                    if isinstance(images, list):
+                        names.update(str(name) for name in images if name)
                 collect(item.children)
                 collect(item.else_children)
 
@@ -2461,8 +2570,10 @@ class FlowEditorView(QWidget):
         """Apply a batch of library renames with one editor rebuild."""
         keys_by_kind = {
             "flow": (("flow_name",), ()),
-            "image": (("image_name",), ("images",)),
+            "image": (("image_name",), ("images", "route_start_images", "route_pass_images", "search_anchor_images")),
             "visual_rule": (("target_rule", "bonus_rule"), ()),
+            # Commands retain the durable profile UUID when its display path changes.
+            "visual_target_profile": ((), ()),
         }
         clean_flow = AutomationFlow.from_dict(json.loads(self._clean_snapshot))
         changed = False
@@ -2518,7 +2629,12 @@ class FlowEditorView(QWidget):
             self._rebuild_cards()
             self._update_saved_flow_actions()
             return
-        if kind in {"flow", "image", "visual_rule"}:
+        if kind in {"flow", "image", "visual_rule", "visual_target_profile"}:
+            self._rebuild_cards()
+
+    def on_resource_saved(self, kind: str, _name: str) -> None:
+        """Refresh selectors when another application surface creates a resource."""
+        if kind in {"flow", "image", "visual_rule", "visual_target_profile"}:
             self._rebuild_cards()
 
     # ── Run single command ───────────────────────────────────────────
@@ -2531,7 +2647,7 @@ class FlowEditorView(QWidget):
         self._executor = _build_executor(db=self._db)
         return self._executor
 
-    def run_single_command(self, cmd: FlowCommand) -> None:
+    def run_single_command(self, cmd: FlowCommand, *, live_route: bool = False) -> None:
         """Execute a single command using the currently connected device session.
 
         Every target runs outside the GUI thread. Browser commands are submitted
@@ -2569,6 +2685,10 @@ class FlowEditorView(QWidget):
             )
             return
 
+        route_preview = cmd.id == "click_route" and bool(cmd.params.get("preview_only", True))
+        if route_preview:
+            cmd = FlowCommand.from_dict(cmd.to_dict())
+            cmd.hook_bindings.clear()
         step_flow = AutomationFlow(
             name=self._flow.name,
             commands=[cmd],
@@ -2579,7 +2699,7 @@ class FlowEditorView(QWidget):
             variables=list(self._flow.variables),
             outputs=list(self._flow.outputs),
             resolution_scaling=self._flow.resolution_scaling,
-            hooks=list(self._flow.hooks),
+            hooks=[] if route_preview else list(self._flow.hooks),
         )
         report = preflight_flow(
             step_flow,
@@ -2615,11 +2735,12 @@ class FlowEditorView(QWidget):
             context = build_debug_context(self._flow, session)
             context.interactive_resolution_scaling = self._flow.resolution_scaling
             context.interactive_flow = step_flow
+            context.route_live_preview = live_route and route_preview
         except FlowRuntimeValueError as exc:
             QMessageBox.critical(self, "Step Cannot Run", str(exc))
             return
         try:
-            controller.start(
+            operation_id = controller.start(
                 executor,
                 cmd,
                 session,
@@ -2658,6 +2779,17 @@ class FlowEditorView(QWidget):
                     "Run Step Could Not Start",
                     str(exc),
                 )
+
+        else:
+            if context.route_live_preview:
+                from automadin.ui.flow_editor.live_route_preview import LiveRoutePreviewDialog
+
+                self._live_route_dialog = LiveRoutePreviewDialog(controller, operation_id, context, self)
+                self._live_route_dialog.finished.connect(self._release_live_route_dialog)
+                self._live_route_dialog.open()
+
+    def _release_live_route_dialog(self, _result: int) -> None:
+        self._live_route_dialog = None
 
     def _test_hook_condition(self, hook: AutomationHook) -> None:
         """Probe an unsaved condition through normal target ownership paths."""
@@ -2823,6 +2955,8 @@ class FlowEditorView(QWidget):
         probe = self._hook_probe_operations.pop(operation_id, None)
         label = self._run_step_label(step_id)
         self._set_run_step_status(f"Failed: {label}")
+        if self._live_route_dialog is not None and self._live_route_dialog.operation_id == operation_id:
+            return
         QMessageBox.critical(
             self,
             "Hook Condition Test Failed" if probe is not None else "Run Step Failed",

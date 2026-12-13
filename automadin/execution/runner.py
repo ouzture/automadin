@@ -59,6 +59,14 @@ class _WorkerListener(FlowExecutionListener):
     def on_step_end(self, command_id: str, step_id: str) -> None:
         self._worker.step_ended.emit(command_id, step_id)
         ctx = self._ctx
+        if ctx and command_id == "click_route" and ctx.route_preview_screenshot:
+            self._worker.screenshot_updated.emit(ctx.route_preview_screenshot)
+            ctx.route_preview_screenshot = None
+            return
+        if ctx and command_id == "screenshot" and ctx.screenshot_export_preview:
+            self._worker.screenshot_updated.emit(ctx.screenshot_export_preview)
+            ctx.screenshot_export_preview = None
+            return
         # In step-through mode, auto-take a fresh screenshot after every command
         if ctx and ctx._step_through:
             self._refresh_debug_screenshot(ctx, stage="post-step")

@@ -624,10 +624,12 @@ class CommandCard(QFrame):
             )
 
         preview_handler = (
-            "preview_screen_text"
+            "preview_screenshot"
+            if self._command.id == "screenshot"
+            else "preview_screen_text"
             if self._command.id == "read_screen_text"
             else "preview_dynamic_target"
-            if self._command.id == "click_dynamic_target"
+            if self._command.id in {"click_dynamic_target", "click_route"}
             else "preview_image_search"
             if self._command.id
             in {
@@ -1804,6 +1806,20 @@ class CommandCard(QFrame):
             if callable(visual_rule_editor)
             else None
         )
+        visual_target_editor = getattr(
+            self._editor,
+            "_launch_visual_target_profile_editor",
+            None,
+        )
+        visual_target_profile_launcher = (
+            (
+                lambda name, current, command=self._command, launch=visual_target_editor: (
+                    launch(command, name, current)
+                )
+            )
+            if callable(visual_target_editor)
+            else None
+        )
         return ParamEditorWidget(
             param_def,
             value,
@@ -1812,6 +1828,7 @@ class CommandCard(QFrame):
             capture_target_launcher=capture_target_launcher,
             dynamic_target_launcher=dynamic_target_launcher,
             visual_rule_launcher=visual_rule_launcher,
+            visual_target_profile_launcher=visual_target_profile_launcher,
             android_package_launcher=android_package_launcher,
             value_catalog=getattr(self._editor._flow, "value_catalog", None),
             create_variable=getattr(

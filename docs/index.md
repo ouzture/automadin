@@ -14,7 +14,8 @@ step in order.
   then [create your first flow](user-guide/first-flow.md).
 - **Already building:** Learn the [flow editor](user-guide/building-flows.md),
   [typed values and control flow](user-guide/values-and-control-flow.md), or
-  [images and screen text](user-guide/images-and-screen-text.md).
+  [images and screen text](user-guide/images-and-screen-text.md). For moving or
+  rotating game objects, use [guided visual targets](user-guide/visual-targets.md).
 - **Ready to operate flows:** Use [saved run setups and schedules](user-guide/run-setups-and-schedules.md).
 - **Looking for one command:** Open the generated [command reference](user-guide/reference/commands.md).
 - **Contributing:** Start with the [project overview](project-overview.md).
@@ -26,7 +27,7 @@ step in order.
 | Browser | Navigate, locate and click elements, fill forms, manage tabs, extract text, assert page state |
 | Android | Tap, swipe, type, press keys, install or launch apps, open activities and deep links |
 | Windows | Reacquire or launch an application, click, drag, type, scroll, use image-relative actions |
-| Visual automation | Capture screenshots, match template images, find dynamic targets, read text and numbers |
+| Visual automation | Capture screenshots, teach moving or rotating targets, match template images, read text and numbers |
 | Flow logic | Conditions, loops, switch/case, subflows, inputs, variables, outputs, hooks, error policies |
 | Operations | Saved run setups, input overrides, schedules, history, notifications, backups and diagnostics |
 

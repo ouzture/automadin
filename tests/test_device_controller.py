@@ -59,7 +59,7 @@ def test_android_readiness_replaces_controller_with_fresh_session_data() -> None
 
 
 def test_android_controller_translates_tap_swipe_text_clear_and_keys_to_adb() -> None:
-    run = Mock()
+    run = Mock(return_value=subprocess.CompletedProcess(args=[], returncode=0))
     sleep = Mock()
     controller = AndroidDeviceController(
         Mock(),

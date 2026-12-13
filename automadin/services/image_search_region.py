@@ -93,15 +93,51 @@ def prepare_search_region(
     for. The anchor is located against the complete screenshot before its box
     becomes the scope for the target-template search.
     """
-    mode = str(params.get("search_region_mode", "full")).casefold()
     image = _open_surface(screenshot)
-    surface_size = image.size
-    if mode == "full":
-        return SearchSurface(
+    mode = str(params.get("search_region_mode", "full")).casefold()
+    if mode == "image_anchor" and database is None:
+        raise ImageSearchRegionError("Image search database is unavailable.")
+
+    from automadin.services.find_image import FindImageService
+
+    service = FindImageService()
+
+    def lookup(image_name: str) -> MatchResult | None:
+        if match_image is not None:
+            return match_image(image_name, screenshot)
+        template = database.load_image(image_name)
+        if template is None:
+            return None
+        return service.find(
             screenshot,
-            ScreenTextBox(0, 0, image.width, image.height),
-            surface_size=surface_size,
+            template,
+            _number(params, resolve_value, "search_anchor_threshold", 0.9),
+            bool(resolve_value("search_anchor_color_match", params.get("search_anchor_color_match", False), ValueType.BOOLEAN)),
+            _number(params, resolve_value, "search_anchor_color_tolerance", 0.3),
         )
+
+    box, matched_name, matched_box = resolve_image_search_box(
+        image.size, params, resolve_value=resolve_value, anchor_image_names=anchor_image_names,
+        pixel_scale=pixel_scale, match_image=lookup,
+    )
+    pixels = screenshot if mode == "full" else _crop(image, box)
+    return SearchSurface(pixels, box, matched_name, matched_box, image.size)
+
+
+def resolve_image_search_box(
+    surface_size: tuple[int, int],
+    params: dict[str, object],
+    *,
+    resolve_value: Callable[[str, object, ValueType], object],
+    anchor_image_names: list[str],
+    pixel_scale: tuple[float, float],
+    match_image: Callable[[str], MatchResult | None],
+) -> tuple[ScreenTextBox, str | None, ScreenTextBox | None]:
+    """Resolve the shared search geometry without re-encoding a live frame."""
+    mode = str(params.get("search_region_mode", "full")).casefold()
+    width, height = surface_size
+    if mode == "full":
+        return ScreenTextBox(0, 0, width, height), None, None
     if mode == "fixed":
         try:
             pixel_unit = str(
@@ -111,50 +147,27 @@ def prepare_search_region(
             box = resolve_fixed_box(
                 _number(params, resolve_value, "search_start_x", 0) * x_scale,
                 _number(params, resolve_value, "search_start_y", 0) * y_scale,
-                _number(params, resolve_value, "search_end_x", image.width) * x_scale,
-                _number(params, resolve_value, "search_end_y", image.height) * y_scale,
+                _number(params, resolve_value, "search_end_x", width) * x_scale,
+                _number(params, resolve_value, "search_end_y", height) * y_scale,
                 unit=params.get("search_coordinate_unit", "pixels"),
-                surface_size=image.size,
+                surface_size=surface_size,
             )
         except Exception as exc:
             raise ImageSearchRegionError(
                 f"Image search region is invalid: {exc}"
             ) from exc
-        return SearchSurface(_crop(image, box), box, surface_size=surface_size)
+        return box, None, None
     if mode != "image_anchor":
         raise ImageSearchRegionError(
             "Image search region mode must be full, fixed, or image_anchor."
         )
-    if database is None:
-        raise ImageSearchRegionError("Image search database is unavailable.")
     if not anchor_image_names:
         raise ImageSearchRegionError("Image search anchor images are required.")
 
-    from automadin.services.find_image import FindImageService
-
-    service = FindImageService()
     matched_name: str | None = None
     matched_result = None
     for image_name in anchor_image_names:
-        if match_image is not None:
-            result = match_image(image_name, screenshot)
-        else:
-            template = database.load_image(image_name)
-            if template is None:
-                continue
-            result = service.find(
-                screenshot,
-                template,
-                _number(params, resolve_value, "search_anchor_threshold", 0.9),
-                bool(
-                    resolve_value(
-                        "search_anchor_color_match",
-                        params.get("search_anchor_color_match", False),
-                        ValueType.BOOLEAN,
-                    )
-                ),
-                _number(params, resolve_value, "search_anchor_color_tolerance", 0.3),
-            )
+        result = match_image(image_name)
         if result is not None:
             matched_name = image_name
             matched_result = result
@@ -181,19 +194,13 @@ def prepare_search_region(
             width=_number(params, resolve_value, "search_region_width", 0) * x_scale,
             height=_number(params, resolve_value, "search_region_height", 0) * y_scale,
             unit=params.get("search_coordinate_unit", "pixels"),
-            surface_size=image.size,
+            surface_size=surface_size,
         )
     except Exception as exc:
         raise ImageSearchRegionError(
             f"Image search anchored region is invalid: {exc}"
         ) from exc
-    return SearchSurface(
-        _crop(image, box),
-        box,
-        matched_name,
-        matched_box,
-        surface_size,
-    )
+    return box, matched_name, matched_box
 
 
 def to_absolute_match(result: MatchResult, region: SearchSurface) -> MatchResult:

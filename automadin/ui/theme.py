@@ -4,6 +4,9 @@ from __future__ import annotations
 
 DEFAULT_THEME_NAME = "Midnight Neon"
 
+# Drawn over captured game pixels; these match the editor legend in either theme.
+TARGET_OVERLAY = {"playfield": "cyan", "candidate": "yellow", "following": "lime", "aim": "magenta"}
+
 _THEMES: dict[str, dict[str, dict[str, str] | list[str]]] = {
     "Midnight Neon": {
         "colors": {

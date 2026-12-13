@@ -858,10 +858,19 @@
       {
         "name": "save_path",
         "type": "string",
-        "label": "Save Directory",
+        "label": "Save Folder",
+        "directory_picker": true,
         "supportsValueTemplate": false,
         "optional": true
-      }
+      },
+      {"name":"capture_mode","type":"enum","label":"Capture area","options":["full","region"],"option_labels":{"full":"Full screen","region":"Region"},"default":"full"},
+      {"name":"capture_left","type":"double","label":"Left (%)","optional":true,"min":0,"max":100,"decimals":4,"trim_trailing_zeros":true},
+      {"name":"capture_top","type":"double","label":"Top (%)","optional":true,"min":0,"max":100,"decimals":4,"trim_trailing_zeros":true},
+      {"name":"capture_right","type":"double","label":"Right (%)","optional":true,"min":0,"max":100,"decimals":4,"trim_trailing_zeros":true},
+      {"name":"capture_bottom","type":"double","label":"Bottom (%)","optional":true,"min":0,"max":100,"decimals":4,"trim_trailing_zeros":true},
+      {"name":"filename_mode","type":"enum","label":"Filename","options":["device_timestamp","sequence","timestamp"],"option_labels":{"device_timestamp":"Device name and timestamp","sequence":"Sequence (001, 002, …)","timestamp":"Date and time"},"default":"device_timestamp"},
+      {"name":"filename_prefix","type":"string","label":"Filename prefix (optional)","optional":true,"supportsValueTemplate":false},
+      {"name":"saved_path_variable","type":"string","label":"Save path to variable","valueRole":"output_target","allowed_value_types":["text"],"optional":true}
     ]
   },
   {
@@ -3369,20 +3378,20 @@
       },
       {
         "name": "x",
-        "type": "int",
+        "type": "double",
         "label": "X",
         "supportsValueReference": true,
         "allowed_value_types": [
-          "integer"
+          "number"
         ]
       },
       {
         "name": "y",
-        "type": "int",
+        "type": "double",
         "label": "Y",
         "supportsValueReference": true,
         "allowed_value_types": [
-          "integer"
+          "number"
         ]
       },
       {
@@ -4774,6 +4783,49 @@
     "canHaveChildren": false,
     "canHaveElse": false,
     "params": []
+  },
+  {
+    "id": "click_visual_target",
+    "label": "Find and Click Visual Target",
+    "description": "Find a taught target profile and click it only when it is unambiguous",
+    "category": "ACTIONS",
+    "canHaveChildren": false,
+    "canHaveElse": false,
+    "params": [
+      {"name": "target_profile", "type": "visual_target_profile", "label": "Visual target"},
+      {"name": "timeout_ms", "type": "int", "label": "Timeout (ms)", "supportsValueReference": true, "allowed_value_types": ["duration_ms"], "default": 5000},
+      {"name": "frame_interval_ms", "type": "int", "label": "Check every (ms)", "supportsValueReference": true, "allowed_value_types": ["duration_ms"], "default": 100},
+      {"name": "click", "type": "enum", "label": "Click type", "options": ["single", "double"], "default": "single"},
+      {"name": "hold_duration_ms", "type": "int", "label": "Hold (ms)", "supportsValueReference": true, "allowed_value_types": ["duration_ms"], "default": 0},
+      {"name": "confirmation_mode", "type": "enum", "label": "Confirmation", "options": ["profile", "immediate", "confirm"], "default": "profile"},
+      {"name": "click_position_mode", "type": "enum", "label": "Click position", "options": ["profile", "current_position", "lead"], "default": "profile"},
+      {"name": "preview_only", "type": "bool", "label": "Preview only", "supportsValueReference": true, "allowed_value_types": ["boolean"], "default": false}
+    ]
+  },
+  {
+    "id": "click_route",
+    "label": "Click Along a Route",
+    "description": "Click the first destination whose route from the start passes through a target",
+    "category": "ACTIONS",
+    "canHaveChildren": false,
+    "canHaveElse": false,
+    "params": [
+      {"name":"start_source","type":"enum","label":"Start from","options":["position","images"],"option_labels":{"position":"Fixed position","images":"Image group"},"default":"position"},
+      {"name":"start_x","type":"int","label":"Start X (% of width)","default":50},
+      {"name":"start_y","type":"int","label":"Start Y (% of height)","default":50},
+      {"name":"route_start_images","type":"image_list","label":"Start images","optional":true},
+      {"name":"pass_source","type":"enum","label":"Pass through","options":["images","visual_target"],"option_labels":{"images":"Image group","visual_target":"Visual target"},"default":"images"},
+      {"name":"route_pass_images","type":"image_list","label":"Pass-through images","optional":true},
+      {"name":"target_profile","type":"visual_target_profile","label":"Pass-through visual target","optional":true},
+      {"name":"images","type":"image_list","label":"Click destination images"},
+      {"name":"color_match","type":"bool","label":"Color match","default":false},
+      {"name":"color_tolerance","type":"double","label":"Color tolerance","default":0.3},
+      {"name":"route_tolerance","type":"int","label":"Route tolerance (% of width)","default":3},
+      {"name":"threshold","type":"double","label":"Image confidence","default":0.9},
+      {"name":"intercept_delay_ms","type":"int","label":"Estimated time to intercept (ms)","default":100},
+      {"name":"timeout_ms","type":"int","label":"Timeout (ms)","default":5000},
+      {"name":"preview_only","type":"bool","label":"Preview only","default":true}
+    ]
   },
   {
     "id": "check_hooks",

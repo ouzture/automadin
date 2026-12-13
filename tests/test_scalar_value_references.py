@@ -1095,7 +1095,7 @@ def test_windows_geometry_timing_editor_exposes_typed_scalar_pickers() -> None:
                 "click_duration_ms": 150,
                 "restore_delay_ms": 200,
             },
-            ["integer", "integer", "duration_ms", "duration_ms", "duration_ms"],
+            ["number", "number", "duration_ms", "duration_ms", "duration_ms"],
         ),
         (
             "win_drag",
@@ -1399,6 +1399,40 @@ def test_win_click_runtime_resolves_duration_references() -> None:
         click_duration_ms=750,
         restore_delay_ms=900,
     )
+
+
+def test_win_click_keeps_fractional_percent_coordinates() -> None:
+    flow = _flow(FlowCommand("win_click"))
+    context = FlowContext(
+        DeviceSession(device=WindowsDevice(hwnd=10, title="VM"), data={"windows_data": {"hwnd": 10}}),
+        flow_values=FlowInvocationValues(
+            flow.flow_id, flow.value_catalog, resolve_flow_inputs(flow.value_catalog.inputs, {}),
+        ),
+    )
+    metadata = {param["name"]: param for param in load_command_types()["win_click"]["params"]}
+    for name in ("x", "y"):
+        assert metadata[name]["type"] == "double"
+        assert metadata[name]["allowed_value_types"] == ["number"]
+
+    with (
+        patch("automadin.execution.handlers.windows.sys.platform", "win32"),
+        patch("automadin.execution.handlers.windows.WindowsDeviceEngine.resolve_session_data",
+              return_value={"hwnd": 10, "title": "VM"}),
+        patch("automadin.execution.coordinates.get_surface_size", return_value=(1920, 1080)),
+        patch("automadin.execution.handlers.windows.click_window") as click_window,
+    ):
+        handle_win_click(
+            FlowCommand("win_click", params={
+                "coordinate_unit": "percent",
+                "x": {"kind": "literal", "type": "number", "value": 7.7},
+                "y": {"kind": "literal", "type": "number", "value": 1.6},
+                "mode": "input",
+            }),
+            context,
+        )
+
+    assert click_window.call_args.args == (10, 147, 17)
+    assert click_window.call_args.kwargs["mode"] == "input"
 
 
 def test_win_drag_runtime_resolves_duration_and_integer_references() -> None:

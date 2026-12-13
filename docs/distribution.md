@@ -257,6 +257,12 @@ cannot enter normal mode and falsely pass.
 
 ## Runtime Manager
 
+FFmpeg Essentials is an optional download for the Android falling-target
+stream. Runtime Manager verifies the pinned Windows archive checksum and the
+executable, and installs the decoder and license under the selected data
+directory. Falling-target sessions prefer this managed decoder and fall back
+to an external FFmpeg on PATH.
+
 The installed application opens Runtime Manager as a separate process through
 **Tools > Runtime Components**.
 

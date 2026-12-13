@@ -41,6 +41,10 @@ class CommandNotMatched(RuntimeError):
     """An expected negative result from a probe-like command."""
 
 
+class NonRetryableCommandError(RuntimeError):
+    """A dispatch may have occurred, so automatic retry is unsafe."""
+
+
 def _interruptible_sleep(seconds: float, ctx: FlowContext) -> None:
     """Sleep for *seconds*, checking stop flag every 100ms."""
     ctx.interruptible_sleep(seconds)
@@ -375,6 +379,7 @@ class FlowExecutor:
                             cmd.on_error == "retry"
                             and attempt <= cmd.retry_count
                             and not ctx.is_stopped
+                            and not isinstance(exc, NonRetryableCommandError)
                         ):
                             retry_msg = (
                                 f"⚠ {error_msg}; retrying "

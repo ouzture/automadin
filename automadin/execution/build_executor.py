@@ -85,6 +85,8 @@ def build_executor(db=None) -> FlowExecutor:
         handle_click_best_target,
         handle_click_dynamic_target,
     )
+    from automadin.execution.handlers.route import handle_click_route
+    from automadin.execution.handlers.visual_target import handle_click_visual_target
     from automadin.execution.handlers.windows import (
         handle_win_click,
         handle_win_drag,
@@ -116,6 +118,8 @@ def build_executor(db=None) -> FlowExecutor:
     executor.register_handler("input_fill", handle_input_fill)
     executor.register_handler("click_best_target", handle_click_best_target)
     executor.register_handler("click_dynamic_target", handle_click_dynamic_target)
+    executor.register_handler("click_visual_target", handle_click_visual_target)
+    executor.register_handler("click_route", handle_click_route)
 
     # DETECTION
     executor.register_handler("screenshot", handle_screenshot)

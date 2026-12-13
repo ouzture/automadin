@@ -32,6 +32,7 @@ nav:
       - Build flows: user-guide/building-flows.md
       - Values and control flow: user-guide/values-and-control-flow.md
       - Images and screen text: user-guide/images-and-screen-text.md
+      - Guided visual targets: user-guide/visual-targets.md
       - Targets:
           - Browser: user-guide/targets/browser.md
           - Android: user-guide/targets/android.md

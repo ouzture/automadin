@@ -26,6 +26,7 @@ _PARAM_TYPES = {
     "value_reference",
     "variable_target",
     "visual_rule",
+    "visual_target_profile",
 }
 _VALUE_ROLES = {"output_target"}
 _HOOK_POINT_EVIDENCE = {
@@ -42,6 +43,7 @@ _IMAGE_SEARCH_REGION_COMMANDS = frozenset(
     {
         "click_image",
         "click_dynamic_target",
+        "click_route",
         "find_image",
         "if_image",
         "while",
@@ -250,7 +252,7 @@ def _parameter_value_matches(param_type: str, value: object) -> bool:
         return isinstance(value, dict)
     if param_type == "variable_target":
         return isinstance(value, str)
-    if param_type in {"string", "multiline", "flow_reference", "visual_rule"}:
+    if param_type in {"string", "multiline", "flow_reference", "visual_rule", "visual_target_profile"}:
         return isinstance(value, str)
     if param_type == "int":
         return isinstance(value, int) and not isinstance(value, bool)

@@ -30,6 +30,7 @@ from automadin.services.database import DatabaseService
 from automadin.services.flow_preflight import PreflightMode, preflight_flow
 from automadin.services.image_files import normalize_image_bytes_to_png
 from automadin.ui.capture_controller import CaptureOperationController
+from automadin.ui.capture_burst_controller import CaptureBurstOperationController
 from automadin.ui.management.entity_list_widget import EntityListWidget
 from automadin.ui.management.folder_management_dialog import FolderManagementDialog
 from automadin.ui.management.image_list_widget import ImageListWidget
@@ -37,6 +38,7 @@ from automadin.ui.preflight_dialog import confirm_document_preflight
 from automadin.ui.resource_path_dialog import ResourcePathDialog
 from automadin.ui.theme import COLORS
 from automadin.ui.visual_rule_dialog import VisualRuleDialog
+from automadin.ui.visual_target_profile_dialog import VisualTargetProfileDialog
 
 
 class ManagementView(QWidget):
@@ -47,6 +49,7 @@ class ManagementView(QWidget):
     resource_renamed = Signal(str, str, str)  # kind, old_name, new_name
     resources_renamed = Signal(object)  # {kind: [(old_name, new_name), ...]}
     resource_deleted = Signal(str, str)  # kind, name
+    resource_saved = Signal(str, str)  # kind, name
     run_config_changed = Signal()
 
     def __init__(
@@ -57,12 +60,14 @@ class ManagementView(QWidget):
         parent: QWidget | None = None,
         *,
         capture_controller: CaptureOperationController | None = None,
+        burst_capture_controller: CaptureBurstOperationController | None = None,
     ) -> None:
         super().__init__(parent)
         self._db = db
         self._session_service = session_service
         self._device_selector = device_selector
         self._capture_controller = capture_controller
+        self._burst_capture_controller = burst_capture_controller
         self._build_ui()
 
     def _build_ui(self) -> None:
@@ -443,6 +448,76 @@ class ManagementView(QWidget):
         )
         tabs.addTab(self._visual_rules_panel, "Visual rules")
 
+        # ── Visual target profiles panel ──────────────────────────
+        def edit_visual_target(name: str = "") -> None:
+            existing = self._db.load_visual_target_profile(name) if name else None
+
+            def save_profile(profile) -> bool:
+                nonlocal existing, name
+                collision = find_resource_collision(profile.name, self._db.list_visual_target_profiles(), ignore_path=name)
+                if collision is not None:
+                    QMessageBox.warning(self, "Name Taken", f"'{collision}' already exists.")
+                    return False
+                if existing is not None and self._db.load_visual_target_profile_by_id(existing.profile_id) is None:
+                    QMessageBox.warning(self, "Visual Target Changed", "The selected target no longer exists.")
+                    return False
+                old_name = name
+                self._db.save_visual_target_profile(profile)
+                existing, name = profile, profile.name
+                if old_name and old_name != profile.name:
+                    self.resource_renamed.emit("visual_target_profile", old_name, profile.name)
+                self.resource_saved.emit("visual_target_profile", profile.name)
+                return True
+
+            dialog = VisualTargetProfileDialog(
+                existing=existing,
+                new_falling=not name,
+                save_callback=save_profile,
+                device_selector=self._device_selector,
+                burst_controller=self._burst_capture_controller,
+                parent=self,
+            )
+            try:
+                accepted = bool(dialog.exec())
+                if accepted and dialog.draft is not None and not dialog.persisted:
+                    save_profile(dialog.draft.profile)
+            finally:
+                dialog.deleteLater()
+
+        def delete_visual_target(name: str) -> bool:
+            profile = self._db.load_visual_target_profile(name)
+            if profile is None:
+                return False
+            references = self._db.visual_target_profile_references(profile.profile_id)
+            if references:
+                QMessageBox.warning(self, "Visual Target Is In Use", f"'{name}' is used by: \n\n• " + "\n• ".join(references))
+                return False
+            reply = QMessageBox.question(
+                self,
+                "Delete Visual Target",
+                f"Delete visual target '{name}'? This cannot be undone.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if reply != QMessageBox.StandardButton.Yes:
+                return False
+            return self._db.delete_visual_target_profile(name)
+
+        def rename_visual_target(old: str, new: str) -> None:
+            if not self._db.rename_visual_target_profile(old, new):
+                raise ValueError(f"Visual target '{old}' not found")
+            self.resource_renamed.emit("visual_target_profile", old, new)
+
+        self._visual_targets_panel = EntityListWidget(
+            title="Visual Targets", list_fn=self._db.list_visual_target_profiles,
+            delete_fn=delete_visual_target, rename_fn=rename_visual_target,
+            edit_fn=edit_visual_target, import_fn=edit_visual_target, import_label="+ New",
+            known_paths_fn=self._all_resource_paths, known_folders_fn=self._all_resource_folders,
+            detail_fn=self._visual_target_usage_text,
+            item_label="Visual target", confirm_delete=False,
+        )
+        tabs.addTab(self._visual_targets_panel, "Visual targets")
+
         # ── Images panel ──────────────────────────────────────────
         def import_image() -> None:
             path, _ = QFileDialog.getOpenFileName(
@@ -551,6 +626,13 @@ class ManagementView(QWidget):
         flows = self._db.visual_rule_references(name)
         return "Used by flows: " + ", ".join(flows) if flows else ""
 
+    def _visual_target_usage_text(self, name: str) -> str:
+        profile = self._db.load_visual_target_profile(name)
+        if profile is None:
+            return ""
+        flows = self._db.visual_target_profile_references(profile.profile_id)
+        return "Used by flows: " + ", ".join(flows) if flows else ""
+
     def _manage_folders(self) -> None:
         dialog = FolderManagementDialog(self._db, self)
         dialog.exec()
@@ -558,6 +640,7 @@ class ManagementView(QWidget):
             "flow": [],
             "image": [],
             "visual_rule": [],
+            "visual_target_profile": [],
             "run_config": [],
         }
         for batch in dialog.changes:
@@ -570,6 +653,7 @@ class ManagementView(QWidget):
             self._flows_panel.refresh()
             self._runs_panel.refresh()
             self._visual_rules_panel.refresh()
+            self._visual_targets_panel.refresh()
             self._images_panel.refresh()
 
     def refresh_run_list(self) -> None:
@@ -582,6 +666,7 @@ class ManagementView(QWidget):
             "flow": self._flows_panel,
             "image": self._images_panel,
             "visual_rule": self._visual_rules_panel,
+            "visual_target_profile": self._visual_targets_panel,
         }.get(kind)
         if panel is not None:
             panel.refresh()

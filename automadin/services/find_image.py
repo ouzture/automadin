@@ -42,8 +42,8 @@ class FindImageService:
 
     def find(
         self,
-        screenshot: bytes,
-        template: bytes,
+        screenshot: bytes | np.ndarray,
+        template: bytes | np.ndarray,
         threshold: float = 0.90,
         color_match: bool = False,
         color_tolerance: float = 0.3,
@@ -75,8 +75,8 @@ class FindImageService:
 
     def find_best(
         self,
-        screenshot: bytes,
-        template: bytes,
+        screenshot: bytes | np.ndarray,
+        template: bytes | np.ndarray,
         threshold: float = 0.90,
         color_match: bool = False,
         color_tolerance: float = 0.3,
@@ -241,8 +241,8 @@ class FindImageService:
 
     def find_all(
         self,
-        screenshot: bytes,
-        template: bytes,
+        screenshot: bytes | np.ndarray,
+        template: bytes | np.ndarray,
         threshold: float = 0.90,
         color_match: bool = False,
         color_tolerance: float = 0.3,
@@ -310,11 +310,11 @@ class FindImageService:
 
     def _prepare_match(
         self,
-        screenshot: bytes,
-        template: bytes,
+        screenshot: bytes | np.ndarray,
+        template: bytes | np.ndarray,
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray, int, int] | None:
-        screen_arr = self._decode(screenshot)
-        tmpl_arr = self._decode(template)
+        screen_arr = screenshot if isinstance(screenshot, np.ndarray) else self._decode(screenshot)
+        tmpl_arr = template if isinstance(template, np.ndarray) else self._decode(template)
         if screen_arr is None or tmpl_arr is None:
             return None
 

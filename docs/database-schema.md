@@ -19,12 +19,18 @@ The database contains these application-owned tables:
 | `profiles` | Browser-profile records and identity status |
 | `managed_emulator_profiles` | Reusable managed Android emulator definitions |
 | `visual_rules` | Reusable visual-recognition rules |
+| `visual_target_profiles` | Versioned visual-target profile configuration |
+| `visual_target_examples` | Ordered, profile-owned approved target and negative crops and masks |
 | `app_settings` | Application settings and state |
 
 `CURRENT_SCHEMA_TABLES` and `CURRENT_SCHEMA_COLUMNS` in
 `automadin/services/database.py` define the exact required shape. Startup validates
 that shape before normal database use. Stable UUIDs identify flows, browser
 profiles, and managed emulator profiles independently of their display names.
+Visual-target profiles and their examples use separate stable UUIDs; example
+bytes are owned by their profile and are not global image-library resources.
+Flow commands reference visual-target profiles by `profile_id`, so changing a
+profile's display path does not require rewriting flow or version records.
 
 Browser profile folders are separate user data and are not stored in SQLite.
 Their `profile.json` files contain only the stable profile ID, browser engine,

@@ -6,7 +6,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
 from PySide6.QtCore import QPoint, QRect, QSize, Qt
-from PySide6.QtGui import QColor, QMouseEvent, QPixmap
+from PySide6.QtGui import QColor, QMouseEvent, QPixmap, QResizeEvent
 from PySide6.QtWidgets import QApplication
 
 from automadin.ui.widgets.interactive_screenshot import InteractiveScreenshotWidget
@@ -72,6 +72,54 @@ def _drag_crop(
         )
     )
     return emitted
+
+
+def test_display_update_ignores_reentrant_resize(
+    application: QApplication,
+) -> None:
+    widget = InteractiveScreenshotWidget()
+    widget.setMinimumSize(0, 0)
+    widget.resize(320, 180)
+    pixmap = QPixmap(80, 60)
+    pixmap.fill(QColor("#2468ac"))
+    repaint_calls = 0
+    original_repaint = widget._repaint
+
+    def repaint_with_nested_resize() -> None:
+        nonlocal repaint_calls
+        repaint_calls += 1
+        if repaint_calls == 1:
+            widget.resizeEvent(QResizeEvent(widget.size(), widget.size()))
+        original_repaint()
+
+    widget._repaint = repaint_with_nested_resize  # type: ignore[method-assign]
+    try:
+        widget.set_screenshot_pixmap(pixmap)
+        application.processEvents()
+
+        assert repaint_calls == 1
+        assert widget._display_pixmap is not None
+    finally:
+        widget.deleteLater()
+
+
+def test_rendered_pixmap_does_not_change_layout_size_hint(
+    application: QApplication,
+) -> None:
+    widget = InteractiveScreenshotWidget()
+    try:
+        expected_hint = widget.sizeHint()
+        pixmap = QPixmap(1600, 900)
+        pixmap.fill(QColor("#2468ac"))
+
+        widget.resize(900, 500)
+        widget.set_screenshot_pixmap(pixmap)
+        application.processEvents()
+
+        assert widget.sizeHint() == expected_hint == QSize(480, 270)
+        assert widget.minimumSizeHint() == QSize(0, 0)
+    finally:
+        widget.deleteLater()
 
 
 def test_fit_scale_full_boundary_crop_keeps_last_row_and_column(
