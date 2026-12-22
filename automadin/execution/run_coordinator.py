@@ -569,6 +569,8 @@ class RunCoordinator:
                 target_display_name=prepared.device.name,
                 source=source,
             )
+        if isinstance(worker, FlowRunWorker):
+            worker.run_setup_id = self._database.get_run_config_id(prepared.saved_config.name)
         try:
             self._runner_service.register_run(identity, worker)
         except RuntimeError as exc:

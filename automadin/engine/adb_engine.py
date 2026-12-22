@@ -1054,7 +1054,7 @@ class AdbDeviceEngine:
             raise RuntimeError(output or f"adb connect {target} failed")
         return output or f"connected to {target}"
 
-    def _resolve_emulator_device(self, device: AndroidDevice) -> str:
+    def _resolve_emulator_device(self, device: AndroidDevice) -> EmulatorAdbEndpoint:
         provider = next(
             (
                 candidate
@@ -1095,7 +1095,7 @@ class AdbDeviceEngine:
             )
 
         self.connect_tcp(endpoint.host, endpoint.port)
-        return endpoint.serial
+        return endpoint
 
     @staticmethod
     def _tcp_target(device_id: str) -> tuple[str, int] | None:
@@ -1144,10 +1144,12 @@ class AdbDeviceEngine:
         the device is reachable.
         """
         device_id = device.device_id
+        endpoint = None
         provider_target = bool(device.provider_id and device.provider_instance_id)
         if device.provider_id and device.provider_instance_id:
             try:
-                device_id = self._resolve_emulator_device(device)
+                endpoint = self._resolve_emulator_device(device)
+                device_id = endpoint.serial
             except (AdbRuntimeUnavailableError, OSError) as exc:
                 logger.warning("ADB could not resolve the Android provider target: %s", exc)
                 raise AndroidTargetReadinessError(
@@ -1251,10 +1253,14 @@ class AdbDeviceEngine:
                 "Tools > Runtime Components, then run it again.",
             ) from exc
 
-        return {
+        data: dict[str, object] = {
             "adb_path": self._adb_path,
             "device_id": device_id,
         }
+        if endpoint is not None and endpoint.window_handle and endpoint.window_pid:
+            data["window_handle"] = endpoint.window_handle
+            data["window_pid"] = endpoint.window_pid
+        return data
 
     def disconnect(self, session_data: dict[str, object]) -> None:
         """No-op for ADB — nothing to close."""

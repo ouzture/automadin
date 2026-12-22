@@ -21,6 +21,8 @@ class EmulatorAdbEndpoint:
     display_name: str
     host: str
     port: int
+    window_handle: int = 0
+    window_pid: int = 0
 
     @property
     def serial(self) -> str:
@@ -249,6 +251,15 @@ class MumuEmulatorProvider:
             display_name = (
                 f"MuMu: {instance_name}" if instance_name else f"MuMu instance {instance_id}"
             )
+            try:
+                # MuMu Manager reports main_wnd as an unprefixed hexadecimal string.
+                raw_handle = raw.get("main_wnd", "0")
+                window_handle = (
+                    raw_handle if type(raw_handle) is int else int(str(raw_handle), 16)
+                )
+                window_pid = int(raw.get("pid", 0))
+            except (TypeError, ValueError):
+                window_handle = window_pid = 0
             endpoints.append(
                 EmulatorAdbEndpoint(
                     provider_id=self.provider_id,
@@ -256,6 +267,8 @@ class MumuEmulatorProvider:
                     display_name=display_name,
                     host=host,
                     port=port,
+                    window_handle=max(0, window_handle),
+                    window_pid=max(0, window_pid),
                 )
             )
         return endpoints

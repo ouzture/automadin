@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import logging
+import sys
 import uuid
 from collections.abc import Mapping
 from typing import Any
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, Signal, Slot
 from PySide6.QtGui import QBrush, QColor, QFont, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -35,11 +36,13 @@ from automadin.execution.flow_values import (
     resolve_flow_inputs,
 )
 from automadin.execution.run_coordinator import (
+    PreparedRun,
     RunCapacityError,
     RunCoordinator,
     RunPreparationError,
     acquire_profile_lease as _acquire_launcher_profile_lease,
     browser_device_with_headless as _browser_device_with_headless,
+    device_from_managed_emulator_profile,
     device_from_run_config as _device_from_id,
     launcher_preflight_report as _launcher_preflight_report,
     profile_reference_error as _profile_reference_error,
@@ -104,6 +107,7 @@ from automadin.ui.launcher.parameter_overrides import (
 )
 from automadin.ui.launcher.input_overrides import ManualInputOverridesDialog
 from automadin.ui.launcher.run_panel import RunPanel, RunPanelSnapshot
+from automadin.ui.launcher.run_overlay import RunOverlayController
 from automadin.ui.launcher.schedule_views import (
     ScheduleHistoryView,
     ScheduleListView,
@@ -628,6 +632,17 @@ class LauncherView(QWidget):
         self._session_service = session_service
         self._device_selector = device_selector
         self._runner_service = RunnerService(max_concurrent=6)
+        self._pending_overlay_switches: dict[FlowRunWorker, PreparedRun] = {}
+        self._run_overlays = (
+            RunOverlayController(
+                db,
+                self._runner_service,
+                self,
+                target_setups=self._overlay_setups,
+                switch_setup=self._switch_overlay_setup,
+            )
+            if sys.platform == "win32" else None
+        )
         self._configs: list[SavedRunConfig] = []
         self._configs_by_id: dict[int, SavedRunConfig] = {}
         self._config_ids_by_name: dict[str, int] = {}
@@ -1103,6 +1118,7 @@ class LauncherView(QWidget):
             worker=worker,
             on_close=self._close_run_panel,
             parent=self._runs_container,
+            overlay_controller=self._run_overlays,
         )
         self._observe_run_panel(panel)
         self._run_panels[run_id] = panel
@@ -1255,6 +1271,7 @@ class LauncherView(QWidget):
         prompt_for_parameters: bool | None = None,
         reuse_panel: RunPanel | None = None,
         interaction_parent: QWidget | None = None,
+        switch_from: FlowRunWorker | None = None,
     ) -> bool:
         dialog_parent = interaction_parent or self
         should_prompt = (
@@ -1339,6 +1356,18 @@ class LauncherView(QWidget):
         if not confirm_execution_preflight(dialog_parent, prepared.preflight):
             return False
 
+        if switch_from is not None:
+            return self._queue_overlay_switch(switch_from, prepared)
+        return self._launch_prepared(coordinator, prepared, dialog_parent, reuse_panel)
+
+    def _launch_prepared(
+        self,
+        coordinator: RunCoordinator,
+        prepared: PreparedRun,
+        dialog_parent: QWidget,
+        reuse_panel: RunPanel | None = None,
+    ) -> bool:
+        cfg = prepared.saved_config
         previous_run_id: str | None = None
         if reuse_panel is not None:
             previous_run_id = reuse_panel.run_id
@@ -1384,6 +1413,7 @@ class LauncherView(QWidget):
                     parent=self._runs_container,
                     run_config_id=self._db.get_run_config_id(cfg.name),
                     on_restart=self._restart_run_panel,
+                    overlay_controller=self._run_overlays,
                 )
                 self._observe_run_panel(panel)
             else:
@@ -1474,6 +1504,98 @@ class LauncherView(QWidget):
         logger.info("Started run '%s' (id: %s) for config '%s'", cfg.flow_name, run_id, cfg.name)
         return True
 
+    @staticmethod
+    def _same_overlay_target(worker: FlowRunWorker, candidate: Device) -> bool:
+        session = worker.ctx.session
+        current = session.device
+        if isinstance(current, AndroidDevice) and isinstance(candidate, AndroidDevice):
+            return current.provider_id == "mumu" and current.id == candidate.id
+        if isinstance(current, WindowsDevice) and isinstance(candidate, WindowsDevice):
+            data = session.get_data("windows_data")
+            return (
+                bool(candidate.hwnd)
+                and isinstance(data, dict)
+                and data.get("hwnd") == candidate.hwnd
+            )
+        return False
+
+    def _overlay_setup_target(self, config: SavedRunConfig) -> Device | None:
+        if config.managed_emulator_profile_id:
+            profile = self._db.get_managed_emulator_profile(config.managed_emulator_profile_id)
+            return device_from_managed_emulator_profile(profile) if profile is not None else None
+        try:
+            return _device_from_id(config.device_id)
+        except (TypeError, ValueError):
+            return None
+
+    def _overlay_setups(self, worker: FlowRunWorker) -> list[tuple[int, str]]:
+        matches = []
+        for setup_id, config in self._configs_by_id.items():
+            target = self._overlay_setup_target(config)
+            if target is not None and self._same_overlay_target(worker, target):
+                matches.append((setup_id, config.name))
+        return sorted(matches, key=lambda item: item[1].casefold())
+
+    def _switch_overlay_setup(self, worker: FlowRunWorker, setup_id: int) -> None:
+        if worker in self._pending_overlay_switches or worker.run_setup_id == setup_id:
+            return
+        if worker not in self._runner_service.workers():
+            return
+        config = self._db.load_run_config_by_id(setup_id)
+        target = self._overlay_setup_target(config) if config is not None else None
+        if (
+            config is None
+            or target is None
+            or not self._same_overlay_target(worker, target)
+        ):
+            QMessageBox.information(
+                self.window(), "Run Setup Changed",
+                "This run setup is no longer assigned to the overlay’s target.",
+            )
+            return
+        self._start_config(config, interaction_parent=self.window(), switch_from=worker)
+
+    def _queue_overlay_switch(self, worker: FlowRunWorker, prepared: PreparedRun) -> bool:
+        if (
+            worker in self._pending_overlay_switches
+            or worker not in self._runner_service.workers()
+        ):
+            return False
+        if not self._same_overlay_target(worker, prepared.device):
+            QMessageBox.information(
+                self.window(), "Target Changed",
+                "The new run setup no longer points to this target.",
+            )
+            return False
+        if not worker.isRunning():
+            return self._launch_prepared(self._coordinator(), prepared, self.window())
+
+        self._pending_overlay_switches[worker] = prepared
+        worker.finished.connect(self._finish_overlay_switch, Qt.ConnectionType.QueuedConnection)
+        if worker.status in (
+            RunStatus.RUNNING,
+            RunStatus.PAUSING,
+            RunStatus.PAUSED,
+            RunStatus.REQUIRES_ATTENTION,
+        ):
+            worker.request_stop()
+        # The thread can finish between the initial check and signal connection.
+        if worker.isFinished():
+            self._start_queued_overlay_setup(worker)
+        return True
+
+    @Slot()
+    def _finish_overlay_switch(self) -> None:
+        worker = self.sender()
+        if isinstance(worker, FlowRunWorker):
+            self._start_queued_overlay_setup(worker)
+
+    def _start_queued_overlay_setup(self, worker: FlowRunWorker) -> None:
+        prepared = self._pending_overlay_switches.pop(worker, None)
+        if prepared is not None:
+            worker.finished.disconnect(self._finish_overlay_switch)
+            self._launch_prepared(self._coordinator(), prepared, self.window())
+
     def _restart_run_panel(
         self,
         panel: RunPanel,
@@ -1548,6 +1670,7 @@ class LauncherView(QWidget):
 
     def shutdown(self, *, wait_ms: int = 0) -> bool:
         """Stop every thread while retaining unresolved in-process profile locks."""
+        self._pending_overlay_switches.clear()
         result = self._coordinator().shutdown(wait_ms=wait_ms)
         if not result.stopped:
             return False
