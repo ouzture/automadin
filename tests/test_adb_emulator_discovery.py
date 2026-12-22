@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import subprocess
 import unittest
+from dataclasses import replace
 from unittest.mock import patch
 
 from automadin.engine.adb_engine import AdbDeviceEngine
@@ -128,10 +129,11 @@ class AdbEmulatorDiscoveryTests(unittest.TestCase):
         self.assertEqual([device.id for device in devices], ["usb-1"])
 
     def test_connect_resolves_stable_instance_to_current_port(self) -> None:
-        endpoint = _endpoint(port=20000)
+        endpoint = replace(_endpoint(port=20000), window_handle=0x840F4E, window_pid=15112)
+        other = replace(endpoint, instance_id="1", port=20001, window_handle=0x57044C)
         engine = AdbDeviceEngine(
             adb_path="adb",
-            emulator_providers=[FakeProvider([endpoint])],
+            emulator_providers=[FakeProvider([other, endpoint])],
         )
         target = AndroidDevice(
             device_id="",
@@ -151,6 +153,8 @@ class AdbEmulatorDiscoveryTests(unittest.TestCase):
 
         self.assertEqual(data["device_id"], "127.0.0.1:20000")
         self.assertEqual(data["adb_path"], "adb")
+        self.assertEqual(data["window_handle"], 0x840F4E)
+        self.assertEqual(data["window_pid"], 15112)
 
     def test_managed_target_reconciles_to_provider_current_endpoint(self) -> None:
         endpoint = _endpoint(port=20000)

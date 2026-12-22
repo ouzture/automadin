@@ -26,6 +26,7 @@ from automadin.models.run_config import RunStatus
 from automadin.ui.attention_dialog import prompt_for_attention
 from automadin.ui.execution_error_details import ExecutionErrorBar
 from automadin.ui.log_formatting import append_semantic_log
+from automadin.ui.launcher.run_overlay import RunOverlayController
 from automadin.ui.theme import COLORS
 from automadin.ui.widgets.buttons import configure_button, fit_button_to_contents
 from automadin.ui.widgets.combo_boxes import configure_combo_box
@@ -91,6 +92,7 @@ class RunPanel(QFrame):
         *,
         run_config_id: int | None = None,
         on_restart: Any = None,
+        overlay_controller: RunOverlayController | None = None,
     ) -> None:
         super().__init__(parent)
         self._config_name = config_name
@@ -99,6 +101,7 @@ class RunPanel(QFrame):
         self._worker = worker
         self._on_close = on_close
         self._on_restart = on_restart
+        self._overlay_controller = overlay_controller
         self._line_count = 0
         self._close_requested = False
         self._previous_binding: tuple[
@@ -228,6 +231,11 @@ class RunPanel(QFrame):
         stop_btn.clicked.connect(self._on_stop)
         self._stop_btn = stop_btn
         controls.addWidget(stop_btn)
+
+        self._overlay_btn = QPushButton("Toggle overlay")
+        configure_button(self._overlay_btn, density="compact")
+        self._overlay_btn.clicked.connect(self._toggle_overlay)
+        controls.addWidget(self._overlay_btn)
 
         restart_btn = QPushButton("Run again")
         configure_button(
@@ -373,6 +381,11 @@ class RunPanel(QFrame):
 
     def _sync_actions(self, status: RunStatus) -> None:
         running = self._worker.isRunning()
+        self._overlay_btn.setVisible(
+            self._overlay_controller is not None
+            and self._overlay_controller.supports(self._run_id)
+            and status not in _TERMINAL_STATUSES
+        )
         if status is RunStatus.PAUSED:
             self._pause_btn.setText("Resume")
             self._pause_btn.setEnabled(running)
@@ -540,6 +553,10 @@ class RunPanel(QFrame):
     def request_pause_or_resume(self) -> None:
         if self._pause_btn.isEnabled():
             self._on_pause_resume()
+
+    def _toggle_overlay(self) -> None:
+        if self._overlay_controller is not None:
+            self._overlay_controller.toggle(self._run_id)
 
     def request_stop(self) -> None:
         if self._stop_btn.isEnabled():

@@ -196,6 +196,7 @@ class FlowRunWorker(QThread):
         self._run_display_name = flow.name
         self._target_display_name = "Target"
         self._run_source = "manual"
+        self.run_setup_id: int | None = None
         self._registered_monotonic = time.monotonic()
         self._pause_requested = False
 

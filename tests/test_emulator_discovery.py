@@ -29,6 +29,8 @@ class MumuEmulatorProviderTests(unittest.TestCase):
                     "player_state": "start_finished",
                     "adb_host_ip": "127.0.0.1",
                     "adb_port": 16384,
+                    "main_wnd": "00840F4E",
+                    "pid": 15112,
                 }
             }
         )
@@ -52,6 +54,8 @@ class MumuEmulatorProviderTests(unittest.TestCase):
                     display_name="MuMu: iom",
                     host="127.0.0.1",
                     port=16384,
+                    window_handle=0x840F4E,
+                    window_pid=15112,
                 )
             ],
         )
